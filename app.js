@@ -246,8 +246,6 @@
     })[char]);
   }
 
-  const SIMPLE_MATH_ATOM = String.raw`(?:\([^()]*\)|[A-Za-z](?:_[A-Za-z0-9]+)?(?:\^\s*(?:\([^()]*\)|[A-Za-z]|[0-9]+))?|[0-9]+(?:[.,][0-9]+)?(?:\^\s*(?:\([^()]*\)|[A-Za-z]|[0-9]+))?)`;
-
   function replaceParenthesizedMathCalls(text, pattern, render) {
     let result = "";
     let lastIndex = 0;
@@ -270,49 +268,165 @@
     return result + text.slice(lastIndex);
   }
 
-  // Convertit les écritures mathématiques simples en LaTeX sans toucher au texte libre.
+  // Analyse récursivement les groupes pour combiner fractions, puissances et racines.
+  function parseMathExpression(text, start = 0) {
+    let index = start;
+    const skipSpaces = () => {
+      while (text[index] === " " || text[index] === "\t") index++;
+    };
+    const parsePrimary = () => {
+      skipSpaces();
+      const initialIndex = index;
+      if (text[index] === "(") {
+        index++;
+        const inner = parseAdditive();
+        skipSpaces();
+        if (!inner || text[index] !== ")") {
+          index = initialIndex;
+          return null;
+        }
+        index++;
+        return { latex: `\\left(${inner.latex}\\right)`, hasMath: inner.hasMath };
+      }
+
+      const call = /^(sqrt|[A-Za-z]+)[ \t]*\(/i.exec(text.slice(index));
+      if (call) {
+        index += call[0].length;
+        const argument = parseAdditive();
+        skipSpaces();
+        if (!argument || text[index] !== ")") {
+          index = initialIndex;
+          return null;
+        }
+        index++;
+        const name = call[1].toLowerCase();
+        const latex = name === "sqrt"
+          ? `\\sqrt{${argument.latex}}`
+          : `${({ sin: "\\sin", cos: "\\cos", tan: "\\tan", ln: "\\ln", log: "\\log" })[name] || name}\\left(${argument.latex}\\right)`;
+        return { latex, hasMath: true };
+      }
+
+      const number = /^\d+(?:[.,]\d+)?/.exec(text.slice(index));
+      if (number) {
+        index += number[0].length;
+        return { latex: number[0], hasMath: false };
+      }
+
+      const variable = /^[A-Za-z]/.exec(text.slice(index));
+      if (variable) {
+        index++;
+        return { latex: variable[0], hasMath: false };
+      }
+      return null;
+    };
+    const parsePower = () => {
+      const base = parsePrimary();
+      if (!base) return null;
+      const beforeSpaces = index;
+      skipSpaces();
+      if (text[index] !== "^") {
+        index = beforeSpaces;
+        return base;
+      }
+      index++;
+      const exponent = parseUnary();
+      if (!exponent) return null;
+      return { latex: `{${base.latex}}^{${exponent.latex}}`, hasMath: true };
+    };
+    const parseUnary = () => {
+      skipSpaces();
+      if (text[index] === "+" || text[index] === "-" || text[index] === "−") {
+        const sign = text[index++] === "−" ? "-" : text[index - 1];
+        const value = parseUnary();
+        return value ? { latex: `${sign}${value.latex}`, hasMath: value.hasMath } : null;
+      }
+      return parsePower();
+    };
+    const parseMultiplicative = () => {
+      let left = parseUnary();
+      if (!left) return null;
+      while (true) {
+        const beforeSpaces = index;
+        skipSpaces();
+        const operator = text[index];
+        if (operator !== "/" && operator !== "*" && operator !== "×" && operator !== "÷") {
+          index = beforeSpaces;
+          return left;
+        }
+        index++;
+        const right = parseUnary();
+        if (!right) return null;
+        const latex = operator === "/"
+          ? `\\frac{${left.latex}}{${right.latex}}`
+          : `${left.latex}${operator === "*" ? "\\cdot" : operator === "×" ? "\\times" : "\\div"}${right.latex}`;
+        left = { latex, hasMath: true };
+      }
+    };
+    const parseAdditive = () => {
+      let left = parseMultiplicative();
+      if (!left) return null;
+      while (true) {
+        const beforeSpaces = index;
+        skipSpaces();
+        const operator = text[index];
+        if (operator !== "+" && operator !== "-" && operator !== "−") {
+          index = beforeSpaces;
+          return left;
+        }
+        index++;
+        const right = parseMultiplicative();
+        if (!right) return null;
+        left = {
+          latex: `${left.latex}${operator === "−" ? "-" : operator}${right.latex}`,
+          hasMath: true
+        };
+      }
+    };
+
+    const expression = parseAdditive();
+    return expression ? { ...expression, end: index } : null;
+  }
+
   function formatMathExpression(expression) {
-    let result = replaceParenthesizedMathCalls(String(expression), /\bsqrt\s*\(/gi, (_, radicand) =>
-      `\\sqrt{${formatMathExpression(radicand)}}`
-    );
-    result = result.replace(
-      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*/\s*(${SIMPLE_MATH_ATOM})(?![\w])`, "g"),
-      (_, prefix, numerator, denominator) =>
-        `${prefix}\\frac{${formatMathExpression(numerator)}}{${formatMathExpression(denominator)}}`
-    );
-    result = result.replace(
-      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*\^\s*(\([^()]*\)|[A-Za-z]|[0-9]+)(?![\w])`, "g"),
-      (_, prefix, base, exponent) => `${prefix}{${base.trim()}}^{${exponent.trim()}}`
-    );
+    const text = String(expression).trim();
+    const parsed = parseMathExpression(text);
+    return parsed && parsed.end === text.length ? parsed.latex : text;
+  }
+
+  function formatInlineMath(text) {
+    let result = "";
+    let index = 0;
+    while (index < text.length) {
+      const isStart = /[A-Za-z0-9(+\-−]/.test(text[index]);
+      const hasLeftBoundary = index === 0 || !/[A-Za-z0-9_]/.test(text[index - 1]);
+      if (isStart && hasLeftBoundary) {
+        const expression = parseMathExpression(text, index);
+        const hasRightBoundary = expression && !/[A-Za-z0-9_]/.test(text[expression.end] || "");
+        if (expression && expression.hasMath && hasRightBoundary) {
+          result += `$${expression.latex}$`;
+          index = expression.end;
+          continue;
+        }
+      }
+      result += text[index++];
+    }
     return result;
   }
 
   function formatMathText(text) {
-    let result = replaceParenthesizedMathCalls(
+    const withLimits = replaceParenthesizedMathCalls(
       text,
       /\blim\s+([A-Za-z])\s*>\s*([A-Za-z0-9]+)\s*\(/gi,
       (match, term) => `$\\lim_{${match[1]}\\to ${match[2]}}\\left(${formatMathExpression(term)}\\right)$`
     );
-    result = replaceParenthesizedMathCalls(result, /\bsqrt\s*\(/gi, (_, radicand) =>
-      `$\\sqrt{${formatMathExpression(radicand)}}$`
-    );
-    result = result.replace(
-      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*/\s*(${SIMPLE_MATH_ATOM})(?![\w])`, "g"),
-      (_, prefix, numerator, denominator) =>
-        `${prefix}$\\frac{${formatMathExpression(numerator)}}{${formatMathExpression(denominator)}}$`
-    );
-    result = result.replace(
-      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*\^\s*(\([^()]*\)|[A-Za-z]|[0-9]+)(?![\w])`, "g"),
-      (_, prefix, base, exponent) => `${prefix}$${base.trim()}^{${exponent.trim()}}$`
-    );
-    return result;
+    const protectedMath = /(\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\])/g;
+    return withLimits.split(protectedMath).map((part, index) =>
+      index % 2 === 0 ? formatInlineMath(part) : part
+    ).join("");
   }
 
   function formatMathShorthand(value) {
-    const protectedMath = /(\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\])/g;
-    return String(value).split(protectedMath).map((part, index) =>
-      index % 2 === 0 ? formatMathText(part) : part
-    ).join("");
+    return formatMathText(String(value));
   }
 
   function mathTypeset() {
