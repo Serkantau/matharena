@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#302E2B">
+  <meta name="description" content="Défis mathématiques quotidiens, entraînement par thème et mode Rush compétitif.">
+  <title>MathArena — Défis mathématiques</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script defer src="problems.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Menu principal">
+      <a class="brand" href="#" data-page="home" aria-label="MathArena, accueil">
+        <span class="brand-mark" aria-hidden="true">∑</span>
+        <span>Math<span class="brand-accent">Arena</span></span>
+      </a>
+      <div class="sidebar-section-label">JOUER</div>
+      <nav class="side-nav">
+        <button class="nav-link active" data-page="home"><span class="nav-icon">⌂</span>Accueil</button>
+        <button class="nav-link" data-page="today"><span class="nav-icon">◷</span>Problème du Jour</button>
+        <button class="nav-link" data-page="categories"><span class="nav-icon">▦</span>Catégories</button>
+        <button class="nav-link" data-page="rush"><span class="nav-icon">⚡</span>Rush</button>
+        <button class="nav-link" data-page="archive"><span class="nav-icon">▤</span>Archive</button>
+      </nav>
+      <div class="sidebar-section-label">DÉCOUVRIR</div>
+      <nav class="side-nav">
+        <button class="nav-link" data-page="leaderboard"><span class="nav-icon">♜</span>Classement</button>
+        <button class="nav-link" data-page="community"><span class="nav-icon">◉</span>Communauté</button>
+        <button class="nav-link" data-page="pro"><span class="nav-icon">✦</span>MathArena Pro<span class="nav-pro-tag">PRO</span></button>
+        <button class="nav-link admin-nav" data-page="admin" id="admin-nav" hidden><span class="nav-icon">⚙</span>Administration</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="nav-link profile-nav" data-page="profile" id="profile-nav">
+          <span class="profile-avatar" id="sidebar-avatar">?</span>
+          <span class="profile-nav-copy"><strong id="sidebar-name">Invité</strong><small id="sidebar-role">Compte local</small></span>
+          <span class="profile-arrow">›</span>
+        </button>
+        <div class="sidebar-bottom-actions">
+          <span class="sidebar-version">MATHARENA · BÊTA</span>
+          <button class="icon-button" id="theme-toggle" aria-label="Activer le thème clair" title="Changer de thème">◐</button>
+        </div>
+      </div>
+    </aside>
+
+    <button class="sidebar-scrim" id="sidebar-scrim" aria-label="Fermer le menu"></button>
+    <div class="workspace">
+      <header class="topbar">
+        <button class="icon-button menu-toggle" id="menu-toggle" aria-label="Ouvrir le menu">☰</button>
+        <div class="topbar-title"><span class="live-dot"></span><span id="topbar-date">Ton arène, tes règles</span></div>
+        <div class="top-actions">
+          <div class="top-stat" title="Série de jours résolus"><span>🔥</span><strong id="header-streak">0</strong><span>jours</span></div>
+          <div class="top-stat elo-chip" title="Ton classement Elo"><span>♟</span><strong id="header-elo">1200</strong><span>Elo</span></div>
+          <span class="account-role-badge" id="header-role-badge" hidden></span>
+        </div>
+      </header>
+      <main id="main-content" tabindex="-1"></main>
+      <footer class="footer"><span>Un petit défi chaque jour. Une idée de plus à comprendre.</span><span>MathArena · Démo locale</span></footer>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>
