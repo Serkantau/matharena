@@ -64,6 +64,7 @@
   let practiceHints = 0;
   let toastTimer;
   let rushTimer;
+  let communityImageDraft = null;
   state = loadState();
   if (state.practiceRun) {
     practiceTheme = state.practiceRun.theme;
@@ -1407,6 +1408,259 @@
     updateBuilder();
   }
 
+  function compileGraphExpression(source) {
+    const text = String(source).replace(/^y\s*=\s*/i, "").replace(/\s+/g, "").toLowerCase();
+    if (!text || text.length > 120 || !/^[a-z0-9.+\-*/^(),]+$/.test(text)) {
+      throw new Error("Écris une fonction courte avec x, des nombres et les opérations usuelles.");
+    }
+    let position = 0;
+    const functions = {
+      sqrt: Math.sqrt,
+      sin: Math.sin,
+      cos: Math.cos,
+      tan: Math.tan,
+      asin: Math.asin,
+      acos: Math.acos,
+      atan: Math.atan,
+      ln: Math.log,
+      log: Math.log10,
+      abs: Math.abs,
+      exp: Math.exp
+    };
+    function additive() {
+      let value = multiplicative();
+      while (text[position] === "+" || text[position] === "-") {
+        const operator = text[position++];
+        const right = multiplicative();
+        const left = value;
+        value = x => operator === "+" ? left(x) + right(x) : left(x) - right(x);
+      }
+      return value;
+    }
+    function multiplicative() {
+      let value = unary();
+      while (true) {
+        const operator = text[position];
+        if (operator === "*" || operator === "/") {
+          position++;
+          const right = unary();
+          const left = value;
+          value = x => {
+            const numerator = left(x);
+            const denominator = right(x);
+            if (operator === "/" && denominator === 0) return NaN;
+            return operator === "*" ? numerator * denominator : numerator / denominator;
+          };
+          continue;
+        }
+        if (/[a-z0-9.(]/.test(operator || "")) {
+          const right = unary();
+          const left = value;
+          value = x => left(x) * right(x);
+          continue;
+        }
+        return value;
+      }
+    }
+    function power() {
+      let base = primary();
+      if (text[position] === "^") {
+        position++;
+        const exponent = unary();
+        const left = base;
+        base = x => Math.pow(left(x), exponent(x));
+      }
+      return base;
+    }
+    function unary() {
+      if (text[position] === "+" || text[position] === "-") {
+        const negative = text[position++] === "-";
+        const value = unary();
+        return x => (negative ? -1 : 1) * value(x);
+      }
+      return power();
+    }
+    function primary() {
+      if (text[position] === "(") {
+        position++;
+        const value = additive();
+        if (text[position++] !== ")") throw new Error("Vérifie les parenthèses du graphique.");
+        return value;
+      }
+      const number = /^\d+(?:\.\d+)?|^\.\d+/.exec(text.slice(position));
+      if (number) {
+        position += number[0].length;
+        const value = Number(number[0]);
+        return () => value;
+      }
+      const identifier = /^[a-z]+/.exec(text.slice(position));
+      if (identifier) {
+        position += identifier[0].length;
+        const name = identifier[0];
+        if (name === "x") return x => x;
+        if (name === "pi") return () => Math.PI;
+        if (name === "e") return () => Math.E;
+        const operation = functions[name];
+        if (!operation || text[position++] !== "(") {
+          throw new Error(`Fonction inconnue : ${name}.`);
+        }
+        const argument = additive();
+        if (text[position++] !== ")") throw new Error("Vérifie les parenthèses du graphique.");
+        return x => operation(argument(x));
+      }
+      throw new Error("Impossible de lire la fonction. Exemple accepté : x^2 ou sin(x).");
+    }
+
+    const evaluator = additive();
+    if (position !== text.length) throw new Error("Vérifie les opérateurs et les parenthèses du graphique.");
+    return evaluator;
+  }
+
+  function readCommunityGraph() {
+    const expressions = document.querySelector("#community-graph-expressions").value
+      .split("\n").map(line => line.trim()).filter(Boolean)
+      .map(line => line.replace(/^y\s*=\s*/i, ""));
+    if (!expressions.length) return null;
+    if (expressions.length > 5) throw new Error("Ajoute au maximum cinq fonctions au graphique.");
+    const minX = Number(document.querySelector("#community-graph-min").value);
+    const maxX = Number(document.querySelector("#community-graph-max").value);
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || minX >= maxX) {
+      throw new Error("La borne minimale de x doit être inférieure à la borne maximale.");
+    }
+    if (minX < -1000 || maxX > 1000) throw new Error("Utilise un intervalle entre −1000 et 1000.");
+    expressions.forEach(compileGraphExpression);
+    return { expressions, minX, maxX };
+  }
+
+  function renderCommunityGraph(graph) {
+    if (!isRecord(graph) || !Array.isArray(graph.expressions) || !graph.expressions.length) return "";
+    const expressions = graph.expressions.slice(0, 5).map(String);
+    const minX = Number(graph.minX);
+    const maxX = Number(graph.maxX);
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || minX >= maxX) {
+      throw new Error("Les bornes de l’axe x sont invalides.");
+    }
+    const evaluators = expressions.map(compileGraphExpression);
+    const width = 560;
+    const height = 320;
+    const left = 54;
+    const right = 18;
+    const top = 18;
+    const bottom = 34;
+    const plotWidth = width - left - right;
+    const plotHeight = height - top - bottom;
+    const samples = 240;
+    const colors = ["#81b64c", "#e7b84b", "#56b6c2", "#cb7bd5", "#e17970"];
+    const series = evaluators.map(evaluate => {
+      const points = [];
+      for (let i = 0; i <= samples; i++) {
+        const x = minX + (maxX - minX) * i / samples;
+        let y;
+        try { y = evaluate(x); } catch { y = NaN; }
+        points.push(Number.isFinite(y) && Math.abs(y) < 1e6 ? { x, y } : null);
+      }
+      return points;
+    });
+    const yValues = series.flat().filter(Boolean).map(point => point.y);
+    if (!yValues.length) throw new Error("Aucun point du graphique ne peut être affiché sur cet intervalle.");
+    let minY = Math.min(0, ...yValues);
+    let maxY = Math.max(0, ...yValues);
+    if (maxY - minY < 1e-8) { minY -= 1; maxY += 1; }
+    const yPadding = (maxY - minY) * .08;
+    minY -= yPadding;
+    maxY += yPadding;
+    const xPosition = x => left + (x - minX) / (maxX - minX) * plotWidth;
+    const yPosition = y => top + (maxY - y) / (maxY - minY) * plotHeight;
+    const tickText = value => String(Number(value.toFixed(2)));
+    let grid = "";
+    for (let i = 0; i <= 5; i++) {
+      const x = left + plotWidth * i / 5;
+      const xValue = minX + (maxX - minX) * i / 5;
+      const y = top + plotHeight * i / 5;
+      const yValue = maxY - (maxY - minY) * i / 5;
+      grid += `<line class="graph-grid-line" x1="${x}" y1="${top}" x2="${x}" y2="${top + plotHeight}"></line>
+        <line class="graph-grid-line" x1="${left}" y1="${y}" x2="${left + plotWidth}" y2="${y}"></line>
+        <text class="graph-tick" x="${x}" y="${height - 10}" text-anchor="middle">${tickText(xValue)}</text>
+        <text class="graph-tick" x="${left - 8}" y="${y + 3}" text-anchor="end">${tickText(yValue)}</text>`;
+    }
+    const xAxis = minX <= 0 && maxX >= 0
+      ? `<line class="graph-axis" x1="${xPosition(0)}" y1="${top}" x2="${xPosition(0)}" y2="${top + plotHeight}"></line>` : "";
+    const yAxis = minY <= 0 && maxY >= 0
+      ? `<line class="graph-axis" x1="${left}" y1="${yPosition(0)}" x2="${left + plotWidth}" y2="${yPosition(0)}"></line>` : "";
+    const paths = series.map((points, index) => {
+      let drawing = false;
+      let path = "";
+      points.forEach(point => {
+        if (!point) { drawing = false; return; }
+        path += `${drawing ? "L" : "M"}${xPosition(point.x).toFixed(2)},${yPosition(point.y).toFixed(2)} `;
+        drawing = true;
+      });
+      return `<path class="graph-curve" d="${path.trim()}" stroke="${colors[index]}"></path>`;
+    }).join("");
+    const legend = expressions.map((expression, index) =>
+      `<span class="graph-legend-item"><i style="--graph-color:${colors[index]}"></i>${escapeHtml(`y = ${expression}`)}</span>`
+    ).join("");
+    return `<div class="community-graph-wrap">
+      <svg class="community-graph" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(`Graphique : ${expressions.join(", ")}`)}">
+        <title>Graphique des fonctions</title><rect class="graph-background" x="${left}" y="${top}" width="${plotWidth}" height="${plotHeight}" rx="4"></rect>
+        <g>${grid}</g><g>${xAxis}${yAxis}</g><g>${paths}</g>
+      </svg><div class="graph-legend">${legend}</div>
+    </div>`;
+  }
+
+  function renderCommunityVisual(visual) {
+    if (!isRecord(visual)) return "";
+    const pieces = [];
+    if (isRecord(visual.graph)) {
+      try {
+        pieces.push(renderCommunityGraph(visual.graph));
+      } catch (error) {
+        console.error("Graphique communautaire invalide.", error);
+        pieces.push(`<p class="visual-error">Graphique indisponible : ${escapeHtml(error.message)}</p>`);
+      }
+    }
+    const image = isRecord(visual.image) ? visual.image : null;
+    if (image && typeof image.dataUrl === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(image.dataUrl)) {
+      pieces.push(`<figure class="community-image"><img src="${image.dataUrl}" alt="${escapeHtml(image.name || "Illustration du problème")}" loading="lazy"><figcaption>${escapeHtml(image.name || "Image jointe")}</figcaption></figure>`);
+    }
+    return pieces.length ? `<div class="community-visual">${pieces.join("")}</div>` : "";
+  }
+
+  function compressCommunityImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        try {
+          if (!image.naturalWidth || image.naturalWidth * image.naturalHeight > 40000000) {
+            throw new Error("Les dimensions de cette image sont trop grandes.");
+          }
+          const scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("Le navigateur ne peut pas traiter cette image.");
+          context.fillStyle = "#fff";
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL("image/jpeg", .76);
+          if (dataUrl.length > 900000) throw new Error("L’image reste trop volumineuse après compression.");
+          resolve(dataUrl);
+        } catch (error) {
+          reject(error);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("Le fichier sélectionné ne peut pas être lu comme une image."));
+      };
+      image.src = url;
+    });
+  }
+
   function renderCommunity() {
     const statusOrder = { validated: 0, pending: 1, rejected: 2 };
     const community = state.community.slice().sort((a, b) =>
@@ -1423,6 +1677,30 @@
           <div class="field-group full"><label>Aperçu de l'énoncé</label><div id="community-preview" class="preview-box">Ton aperçu mathématique apparaîtra ici…</div></div>
           <div class="field-group full"><label for="community-hints">Trois indices (un par ligne)</label>${mathKeyboardMarkup("hints")}<textarea class="field-textarea" id="community-hints" required placeholder="Indice 1&#10;Indice 2&#10;Indice 3"></textarea></div>
           <div class="field-group full"><label for="community-solution">Correction détaillée</label>${mathKeyboardMarkup("solution")}<textarea class="field-textarea" id="community-solution" required placeholder="Explique la résolution étape par étape, en français."></textarea></div>
+          <div class="field-group full">
+            <details class="visual-editor">
+              <summary>📊 Ajouter un graphique ou une image <span>facultatif</span></summary>
+              <div class="visual-editor-content">
+                <section class="graph-editor">
+                  <div><strong>Tracer des fonctions</strong><p>Une fonction par ligne : x^2, sin(x), sqrt(x) ou 2*x+1.</p></div>
+                  <div class="graph-builder-grid">
+                    <div class="field-group"><label for="community-graph-expressions">Fonctions y = f(x)</label><textarea class="field-textarea" id="community-graph-expressions" maxlength="600" placeholder="x^2&#10;sin(x)"></textarea></div>
+                    <div class="graph-range-fields">
+                      <div class="field-group"><label for="community-graph-min">x minimum</label><input class="field-input" type="number" step="any" id="community-graph-min" value="-5"></div>
+                      <div class="field-group"><label for="community-graph-max">x maximum</label><input class="field-input" type="number" step="any" id="community-graph-max" value="5"></div>
+                    </div>
+                  </div>
+                  <div id="community-graph-preview" class="visual-preview">Ton graphique facultatif apparaîtra ici.</div>
+                  <p id="community-graph-error" class="visual-error" role="status" hidden></p>
+                </section>
+                <section class="image-editor">
+                  <div class="field-group"><label for="community-image">Importer une image</label><input class="field-input" id="community-image" type="file" accept=".png,.jpg,.jpeg,.webp,.gif"><small>PNG, JPG, WebP ou GIF · 6 Mo maximum · l’image sera réduite pour la sauvegarde locale.</small></div>
+                  <div id="community-image-preview" class="community-image-preview" hidden><img alt="Aperçu de l’image importée"><button class="secondary-button" type="button" data-remove-community-image>Supprimer l’image</button></div>
+                  <p id="community-image-status" class="visual-status" role="status"></p>
+                </section>
+              </div>
+            </details>
+          </div>
           <div class="field-group full"><button class="primary-button" type="submit">Soumettre à la communauté</button><span class="hint-count">Les nouvelles propositions apparaissent « En attente ».</span></div>
         </form>
       </section>
@@ -1434,6 +1712,69 @@
         ? formatMathShorthand(statementInput.value)
         : "Ton aperçu mathématique apparaîtra ici…";
       mathTypeset();
+    });
+    const graphPreview = document.querySelector("#community-graph-preview");
+    const graphError = document.querySelector("#community-graph-error");
+    const updateGraphPreview = () => {
+      const expressions = document.querySelector("#community-graph-expressions").value.trim();
+      if (!expressions) {
+        graphPreview.textContent = "Ton graphique facultatif apparaîtra ici.";
+        graphError.hidden = true;
+        return;
+      }
+      try {
+        graphPreview.innerHTML = renderCommunityGraph(readCommunityGraph());
+        graphError.hidden = true;
+      } catch (error) {
+        graphPreview.textContent = "Corrige les paramètres pour afficher le graphique.";
+        graphError.textContent = error.message;
+        graphError.hidden = false;
+      }
+    };
+    ["#community-graph-expressions", "#community-graph-min", "#community-graph-max"].forEach(selector => {
+      document.querySelector(selector).addEventListener("input", updateGraphPreview);
+    });
+    const imageInput = document.querySelector("#community-image");
+    const imagePreview = document.querySelector("#community-image-preview");
+    const imageStatus = document.querySelector("#community-image-status");
+    imageInput.addEventListener("change", async () => {
+      const file = imageInput.files && imageInput.files[0];
+      if (!file) return;
+      communityImageDraft = null;
+      imagePreview.hidden = true;
+      const extensionIsSupported = /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+      if (!extensionIsSupported || (file.type && !file.type.startsWith("image/"))) {
+        imageInput.value = "";
+        imageStatus.textContent = "Choisis une image PNG, JPG, WebP ou GIF.";
+        return;
+      }
+      if (file.size > 6 * 1024 * 1024) {
+        imageInput.value = "";
+        imageStatus.textContent = "L’image doit faire 6 Mo ou moins.";
+        return;
+      }
+      const submitButton = document.querySelector("#community-form [type=submit]");
+      submitButton.disabled = true;
+      imageStatus.textContent = "Préparation de l’image…";
+      try {
+        const dataUrl = await compressCommunityImage(file);
+        communityImageDraft = { dataUrl, name: file.name.slice(0, 100) };
+        imagePreview.querySelector("img").src = dataUrl;
+        imagePreview.hidden = false;
+        imageStatus.textContent = "Image prête à être jointe à la proposition.";
+      } catch (error) {
+        imageInput.value = "";
+        imageStatus.textContent = error.message;
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+    main.querySelector("[data-remove-community-image]").addEventListener("click", () => {
+      communityImageDraft = null;
+      imageInput.value = "";
+      imagePreview.querySelector("img").removeAttribute("src");
+      imagePreview.hidden = true;
+      imageStatus.textContent = "Image supprimée.";
     });
     main.querySelectorAll("[data-math-symbol]").forEach(button => button.addEventListener("click", () => {
       const input = document.querySelector(`#community-${button.dataset.mathTarget}`);
@@ -1456,6 +1797,7 @@
     const voted = problem.voted || {};
     return `<article class="community-card"><div class="challenge-topline"><div><h3>${escapeHtml(problem.title)}</h3><span class="pill">${escapeHtml(problem.theme)} · ${problem.difficulty} ★</span></div><span class="archive-status ${problem.status === "validated" ? "solved" : problem.status === "rejected" ? "failed" : ""}">${status}</span></div>
       <p>${escapeHtml(formatMathShorthand(problem.statement))}</p>
+      ${renderCommunityVisual(problem.visual)}
       <div class="vote-row"><button class="vote-button ${voted.like ? "voted" : ""}" data-vote="like" data-problem="${escapeHtml(problem.id)}">👍 Bien aimé · ${votes.like || 0}</button><button class="vote-button ${voted.hard ? "voted" : ""}" data-vote="hard" data-problem="${escapeHtml(problem.id)}">🥵 Difficile · ${votes.hard || 0}</button><button class="vote-button ${voted.clear ? "voted" : ""}" data-vote="clear" data-problem="${escapeHtml(problem.id)}">✍️ Bien posé · ${votes.clear || 0}</button></div></article>`;
   }
 
@@ -1472,6 +1814,11 @@
     let answer;
     try { answer = parseExpression(rawAnswer); } catch (error) {
       showToast("La réponse doit être un nombre ou une expression simple valide.");
+      return;
+    }
+    let graph;
+    try { graph = readCommunityGraph(); } catch (error) {
+      showToast(error.message);
       return;
     }
     const normalize = value => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -1493,11 +1840,18 @@
       answer,
       hints: hints.map(formatMathShorthand),
       solution: formatMathShorthand(solution),
+      visual: graph || communityImageDraft
+        ? {
+          ...(graph ? { graph } : {}),
+          ...(communityImageDraft ? { image: communityImageDraft } : {})
+        }
+        : null,
       status: "pending",
       author: "Toi",
       votes: { like: 0, hard: 0, clear: 0 },
       voted: {}
     });
+    communityImageDraft = null;
     const coinEarned = awardCommunityCoin();
     saveState();
     showToast(coinEarned
@@ -1549,7 +1903,7 @@
           return `<div class="admin-row"><div class="admin-row-copy"><strong>${escapeHtml(date)}</strong><small>${escapeHtml(problem?.title || "Défi supprimé")}</small></div><button class="danger-button" data-unschedule="${escapeHtml(date)}">Retirer</button></div>`;
         }).join("") : '<p class="hint-count">Aucune programmation spéciale.</p>'}</div></section>
         <section class="panel"><h2>Modération communauté <span class="pill neutral">${pending.length} en attente</span></h2>
-          <div class="admin-list">${pending.length ? pending.map(problem => `<article class="admin-card"><h3>${escapeHtml(problem.title)} · ${escapeHtml(problem.theme)}</h3><p>${escapeHtml(problem.statement)}</p><div class="admin-row-controls"><button class="primary-button" data-moderate="validated" data-community-id="${escapeHtml(problem.id)}">Approuver</button><button class="danger-button" data-moderate="rejected" data-community-id="${escapeHtml(problem.id)}">Refuser</button></div></article>`).join("") : '<div class="empty-state">Aucune proposition à modérer.</div>'}</div>
+          <div class="admin-list">${pending.length ? pending.map(problem => `<article class="admin-card"><h3>${escapeHtml(problem.title)} · ${escapeHtml(problem.theme)}</h3><p>${escapeHtml(formatMathShorthand(problem.statement))}</p>${renderCommunityVisual(problem.visual)}<div class="admin-row-controls"><button class="primary-button" data-moderate="validated" data-community-id="${escapeHtml(problem.id)}">Approuver</button><button class="danger-button" data-moderate="rejected" data-community-id="${escapeHtml(problem.id)}">Refuser</button></div></article>`).join("") : '<div class="empty-state">Aucune proposition à modérer.</div>'}</div>
         </section>
         <section class="panel"><h2>Ajouter au catalogue</h2><form id="admin-problem-form" class="community-form">
           <div class="field-group"><label for="admin-title">Titre</label><input class="field-input" id="admin-title" required maxlength="70"></div>

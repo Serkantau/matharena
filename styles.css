@@ -266,6 +266,38 @@ h2 { letter-spacing: -.35px; }
 .math-builder-preview > span { color: var(--muted); font-size: 9px; font-weight: 700; text-transform: uppercase; }
 .math-builder-formula { min-height: 22px; color: var(--ink); font-size: 13px; }
 .math-builder-insert { justify-self: start; min-height: 36px; font-size: 11px; }
+.visual-editor { border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); }
+.visual-editor > summary { padding: 12px; color: var(--accent); font-size: 12px; font-weight: 700; cursor: pointer; }
+.visual-editor > summary span { margin-left: 5px; color: var(--muted); font-size: 10px; font-weight: 500; }
+.visual-editor-content { display: grid; gap: 14px; padding: 0 12px 13px; }
+.graph-editor, .image-editor { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.graph-editor > div:first-child strong { font-size: 12px; }
+.graph-editor > div:first-child p { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.graph-builder-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, .7fr); gap: 10px; align-items: start; }
+.graph-builder-grid .field-group { gap: 5px; }
+.graph-builder-grid .field-group label, .image-editor .field-group label { margin: 0; font-size: 10px; }
+.graph-builder-grid .field-textarea { min-height: 73px; font-size: 11px; }
+.graph-range-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.graph-range-fields .field-input { min-height: 36px; padding: 7px; font-size: 11px; }
+.image-editor small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.visual-preview { min-height: 56px; padding: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-soft); color: var(--muted); font-size: 11px; }
+.community-graph-wrap { display: grid; gap: 7px; }
+.community-graph { display: block; width: min(100%, 560px); height: auto; margin: 0 auto; }
+.graph-background { fill: var(--surface); }
+.graph-grid-line { stroke: var(--line); stroke-width: 1; }
+.graph-axis { stroke: #8d887f; stroke-width: 1.5; }
+.graph-tick { fill: var(--muted); font: 10px "DM Sans", sans-serif; }
+.graph-curve { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.graph-legend { display: flex; flex-wrap: wrap; gap: 7px 12px; color: #d3cfc5; font-size: 10px; }
+.graph-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.graph-legend-item i { width: 9px; height: 9px; border-radius: 50%; background: var(--graph-color); }
+.community-image-preview { display: grid; justify-items: start; gap: 8px; }
+.community-image-preview img, .community-image img { display: block; max-width: 100%; max-height: 380px; border: 1px solid var(--line); border-radius: 7px; object-fit: contain; }
+.community-image { display: grid; justify-items: start; gap: 5px; margin: 0; }
+.community-image figcaption { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.community-visual { display: grid; gap: 12px; margin: 10px 0; }
+.visual-error { margin: 0; color: #e07973; font-size: 11px; line-height: 1.5; }
+.visual-status { min-height: 15px; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .community-list { display: grid; gap: 10px; margin-top: 17px; }
 .community-card, .admin-card { padding: 15px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
 .community-card h3, .admin-card h3 { margin: 0 0 7px; font-size: 14px; }
@@ -370,6 +402,7 @@ body.light .pro-hero { background: linear-gradient(135deg, #eef2e7, #fff); }
   .dashboard-side-column > :first-child { grid-column: auto; }
   .category-shortcuts { grid-template-columns: repeat(2, 1fr); }
   .math-builder-grid { grid-template-columns: 1fr; }
+  .graph-builder-grid { grid-template-columns: 1fr; }
   .challenge-topline { align-items: flex-start; flex-direction: column; }
   .answer-row { flex-direction: column; }
   .answer-row .primary-button { width: 100%; }
