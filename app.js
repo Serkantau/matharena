@@ -76,6 +76,7 @@
       practiceStats: {},
       rushSessions: [],
       rushHistory: [],
+      rushUsedIds: [],
       community: [{
         ...COMMUNITY_SEEDS[0],
         votes: { ...COMMUNITY_SEEDS[0].votes },
@@ -102,6 +103,7 @@
       loaded.practiceStats = isRecord(loaded.practiceStats) ? loaded.practiceStats : {};
       loaded.rushSessions = Array.isArray(loaded.rushSessions) ? loaded.rushSessions : [];
       loaded.rushHistory = Array.isArray(loaded.rushHistory) ? loaded.rushHistory : [];
+      loaded.rushUsedIds = Array.isArray(loaded.rushUsedIds) ? loaded.rushUsedIds : [];
       loaded.community = Array.isArray(loaded.community) ? loaded.community : [];
       if (!loaded.community.some(problem => problem.id === "community-welcome")) {
         loaded.community.unshift({ ...COMMUNITY_SEEDS[0], votes: { ...COMMUNITY_SEEDS[0].votes }, voted: {} });
@@ -488,10 +490,10 @@
         <circle cx="${ax}" cy="${ay}" r="4" fill="var(--accent)"></circle>
         <circle cx="${bx}" cy="${by}" r="4" fill="var(--accent)"></circle>
         <circle cx="${cx}" cy="${cy}" r="4" fill="var(--accent)"></circle>
-        <circle class="point" id="point-p" cx="${px}" cy="${by}" r="10" tabindex="0" role="slider" aria-label="Position du point P" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${x}"></circle>
+        <circle class="point" id="point-p" cx="${px}" cy="${by}" r="10" tabindex="0" role="slider" aria-label="Position du point P" aria-valuemin="0" aria-valuemax="${config.base}" aria-valuenow="${x}"></circle>
         <text x="${cx - 18}" y="${cy - 10}">C</text><text x="${ax - 18}" y="${ay + 20}">A</text>
         <text x="${bx + 8}" y="${by + 5}">B</text><text class="point-label" id="point-label" x="${px - 4}" y="${by + 24}">P</text>
-        <text x="14" y="130" fill="var(--muted)">6 cm</text><text x="235" y="246" fill="var(--muted)">10 cm</text>
+        <text x="14" y="130" fill="var(--muted)">${config.height} cm</text><text x="235" y="246" fill="var(--muted)">${config.base} cm</text>
       </svg>
       <div class="range-row"><span>A</span><input id="point-range" type="range" min="0" max="${config.base}" step="0.1" value="${x}" aria-label="Position du point P sur AB"><span>B</span><span class="range-value" id="area-value">AP = ${x.toFixed(1)} cm · aire = ${area} cm²</span></div>
       <p class="widget-caption">Fais glisser le point P ou utilise le curseur pour explorer.</p>
@@ -711,19 +713,21 @@
   }
 
   function nextRushProblem(run) {
-    const target = Math.min(4, 1 + Math.floor(run.solved / 2));
+    run.seen = Array.isArray(run.seen) ? run.seen : [];
+    const target = Math.min(5, 1 + Math.floor(run.solved / 2));
     const categoryProblems = allProblems().filter(problem => !run.category || problem.theme === run.category);
-    let candidates = categoryProblems.filter(problem =>
-      problem.difficulty >= target && problem.difficulty <= Math.min(4, target + 1) &&
-      !run.seen.includes(problem.id)
+    const alreadyPlayed = new Set(state.rushUsedIds);
+    const unseenProblems = categoryProblems.filter(problem =>
+      !run.seen.includes(problem.id) && !alreadyPlayed.has(problem.id)
     );
+    let candidates = unseenProblems.filter(problem =>
+      problem.difficulty >= target && problem.difficulty <= Math.min(5, target + 1)
+    );
+    if (!candidates.length) candidates = unseenProblems;
     if (!candidates.length) {
       candidates = categoryProblems.filter(problem => !run.seen.includes(problem.id));
-      if (!candidates.length) {
-        run.seen = [];
-        candidates = categoryProblems.length ? categoryProblems : allProblems();
-      }
     }
+    if (!candidates.length) return null;
     return candidates[Math.floor(Math.random() * candidates.length)].id;
   }
 
@@ -749,6 +753,12 @@
       problemId: ""
     };
     state.rush.problemId = nextRushProblem(state.rush);
+    if (!state.rush.problemId) {
+      state.rush = null;
+      showToast("Tous les problèmes disponibles ont déjà été joués dans ce Rush.");
+      render();
+      return;
+    }
     state.rush.seen.push(state.rush.problemId);
     saveState();
     currentPage = "rush";
@@ -769,7 +779,7 @@
       const last = state.lastRush;
       main.innerHTML = `<section class="page-heading"><div class="eyebrow">Mode compétition</div><h1>Puzzle Rush</h1><p>Résous autant de défis que possible avant la fin du chrono. La difficulté monte au fil de ta série.</p></section>
         ${last ? `<div class="status-banner success">Dernière session : ${last.solved} bonne${last.solved > 1 ? "s" : ""} réponse${last.solved > 1 ? "s" : ""}, ${last.score} points · Elo ${last.eloChange >= 0 ? "+" : ""}${last.eloChange}.</div>` : ""}
-        <section class="panel rush-card"><div class="rush-hero"><div><div class="eyebrow">3 minutes · 3 vies</div><h2 style="margin:8px 0">Prêt·e pour le sprint ?</h2><p class="hero-subtitle">Réponds vite et juste. Chaque erreur coûte une vie et fait baisser ton Elo.</p></div><div class="rush-clock">03:00</div></div>
+        <section class="panel rush-card"><div class="rush-hero"><div><div class="eyebrow">3 minutes · 3 vies</div><h2 style="margin:8px 0">Prêt·e pour le sprint ?</h2><p class="hero-subtitle">Réponds vite et juste. La difficulté module ton Elo ; aucun défi ne revient avant l'épuisement du catalogue disponible.</p></div><div class="rush-clock">03:00</div></div>
           <div class="rush-meta"><span>❤️ ❤️ ❤️</span><span>Elo actuel : <strong>${state.profile.elo}</strong></span></div>
           <button class="primary-button" data-action="start-rush">${run ? "Reprendre ma session" : "Lancer le Rush"}</button>
           <div class="rush-category-picker"><span class="hint-count" style="width:100%">Rush par catégorie</span>${THEMES.map(theme => `<button class="filter-chip" data-rush-theme="${escapeHtml(theme)}">${THEME_ICONS[theme]} ${escapeHtml(theme)}</button>`).join("")}</div>
@@ -786,7 +796,7 @@
       return;
     }
     const progress = Math.max(0, Math.min(100, remaining / RUSH_LIMIT_MS * 100));
-    main.innerHTML = `<section class="page-heading"><div class="eyebrow">Puzzle Rush · niveau ${Math.min(4, 1 + Math.floor(run.solved / 2))}</div><h1>À toi de jouer !</h1><p>Les réponses justes augmentent ton Elo, les erreurs te coûtent une vie.</p></section>
+    main.innerHTML = `<section class="page-heading"><div class="eyebrow">Puzzle Rush · niveau ${Math.min(5, 1 + Math.floor(run.solved / 2))}</div><h1>À toi de jouer !</h1><p>Les réponses justes augmentent ton Elo, les erreurs te coûtent une vie.</p></section>
       <section class="panel rush-card">
         <div class="rush-hero"><div class="rush-meta"><span class="rush-lives" aria-label="${run.lives} vies restantes">${"♥ ".repeat(run.lives)}${"♡ ".repeat(3 - run.lives)}</span><span class="rush-score">Score ${run.score}</span><span>Elo ${state.profile.elo}</span></div><div id="rush-timer" class="rush-clock${seconds <= 20 ? " urgent" : ""}">${timeLabel}</div></div>
         ${run.category ? `<p class="hint-count">Rush ciblé · ${escapeHtml(run.category)}</p>` : ""}
@@ -815,15 +825,21 @@
     }, 250);
   }
 
+  function calculateEloChange(currentElo, difficulty, correct) {
+    // La difficulté représente un adversaire plus ou moins bien classé.
+    const opponentElo = 1000 + (difficulty - 1) * 150;
+    const expected = 1 / (1 + Math.pow(10, (opponentElo - currentElo) / 400));
+    return Math.round(24 * ((correct ? 1 : 0) - expected));
+  }
+
   function submitRushAnswer(run, problem) {
     const input = document.querySelector("#rush-answer");
     const feedback = document.querySelector("#rush-feedback");
     try {
       const answer = parseExpression(input.value);
       const correct = Math.abs(answer - problem.answer.value) <= problem.answer.tolerance;
-      run.results.push({ correct, theme: problem.theme });
-      const expected = 1 / (1 + Math.pow(10, (1200 - state.profile.elo) / 400));
-      const eloDelta = Math.round((20 + problem.difficulty * 4) * ((correct ? 1 : 0) - expected));
+      run.results.push({ correct, theme: problem.theme, difficulty: problem.difficulty });
+      const eloDelta = calculateEloChange(state.profile.elo, problem.difficulty, correct);
       if (correct) {
         run.solved++;
         run.score += 50 + problem.difficulty * 25;
@@ -835,9 +851,15 @@
         state.profile.elo = Math.max(100, state.profile.elo + eloDelta);
         showToast(`Oups, une vie en moins · ${eloDelta} Elo`);
       }
+      document.querySelector("#header-elo").textContent = String(state.profile.elo);
       if (run.lives <= 0) finishRush("plus de vies");
       else {
-        run.problemId = nextRushProblem(run);
+        const nextProblemId = nextRushProblem(run);
+        if (!nextProblemId) {
+          finishRush("plus de problèmes sans répétition");
+          return;
+        }
+        run.problemId = nextProblemId;
         run.seen.push(run.problemId);
         saveState();
         renderRush();
@@ -851,6 +873,10 @@
   function finishRush(reason) {
     const run = state.rush;
     if (!run) return;
+    state.rushUsedIds = [...new Set([
+      ...(Array.isArray(state.rushUsedIds) ? state.rushUsedIds : []),
+      ...(Array.isArray(run.seen) ? run.seen : [])
+    ])];
     const result = {
       date: run.date,
       solved: run.solved,
