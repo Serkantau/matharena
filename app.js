@@ -13,7 +13,6 @@
     "Arithmétique": "➗",
     "Logique / Probabilités": "🎲"
   };
-  const ADMIN_INVITE_CODE = "ADMIN-2026";
   const RUSH_LIMIT_MS = 3 * 60 * 1000;
   const COMMUNITY_SEEDS = [{
     id: "community-welcome",
@@ -48,7 +47,6 @@
   let leaderboardMode = "elo";
   let archiveTheme = "all";
   let archiveDifficulty = "all";
-  let authMode = "signup";
   let practiceTheme = "";
   let practiceIndex = 0;
   let practiceSolved = false;
@@ -70,8 +68,7 @@
   function emptyState() {
     return {
       days: {},
-      profile: { plan: "free", elo: 1200 },
-      users: [],
+      profile: { elo: 1200 },
       customProblems: [],
       removedProblemIds: [],
       problemEdits: {},
@@ -88,21 +85,21 @@
   }
 
   function loadState() {
-    // Cette frontière de stockage pourra plus tard être remplacée par un client Supabase.
+    // La progression du mode invité reste enregistrée sur cet appareil.
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
       const loaded = isRecord(saved) ? saved : {};
       loaded.days = isRecord(loaded.days) ? loaded.days : {};
       loaded.profile = isRecord(loaded.profile) ? loaded.profile : {};
-      loaded.profile.plan = loaded.profile.plan === "pro" ? "pro" : "free";
       loaded.profile.elo = Number(loaded.profile.elo) || 1200;
-      loaded.users = Array.isArray(loaded.users) ? loaded.users : [];
+      delete loaded.profile.plan;
+      delete loaded.profile.userId;
+      delete loaded.users;
       loaded.customProblems = Array.isArray(loaded.customProblems) ? loaded.customProblems : [];
       loaded.removedProblemIds = Array.isArray(loaded.removedProblemIds) ? loaded.removedProblemIds : [];
       loaded.problemEdits = isRecord(loaded.problemEdits) ? loaded.problemEdits : {};
       loaded.scheduledProblems = isRecord(loaded.scheduledProblems) ? loaded.scheduledProblems : {};
       loaded.practiceStats = isRecord(loaded.practiceStats) ? loaded.practiceStats : {};
-      if (!loaded.users.some(user => user.id === loaded.profile.userId)) loaded.profile.userId = null;
       loaded.rushSessions = Array.isArray(loaded.rushSessions) ? loaded.rushSessions : [];
       loaded.rushHistory = Array.isArray(loaded.rushHistory) ? loaded.rushHistory : [];
       loaded.community = Array.isArray(loaded.community) ? loaded.community : [];
@@ -120,7 +117,9 @@
   function saveState() {
     // Toutes les données du MVP sont regroupées dans un seul objet pour simplifier la migration.
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const { plan, userId, ...profile } = state.profile;
+      const { users, ...persistedState } = state;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...persistedState, profile }));
     } catch (error) {
       console.error("Impossible d'enregistrer la progression.", error);
       showToast("La sauvegarde locale est indisponible sur cet appareil.");
@@ -169,11 +168,15 @@
   }
 
   function currentUser() {
-    return state.users.find(user => user.id === state.profile.userId) || null;
+    return null;
   }
 
   function isAdmin() {
-    return currentUser()?.role === "admin";
+    return false;
+  }
+
+  function userName() {
+    return "Invité";
   }
 
   function formatDate(dateKey, options = { weekday: "long", day: "numeric", month: "long" }) {
@@ -214,12 +217,14 @@
       button.classList.toggle("active", button.dataset.page === activePage);
     });
     const user = currentUser();
-    document.querySelector("#admin-nav").hidden = !user || user.role !== "admin";
-    document.querySelector("#sidebar-name").textContent = user ? user.username : "Invité";
-    document.querySelector("#sidebar-role").textContent = user ? (user.role === "admin" ? "Administrateur" : "Joueur") : "Compte local";
-    document.querySelector("#sidebar-avatar").textContent = user ? user.username.slice(0, 1).toUpperCase() : "?";
-    document.querySelector("#header-role-badge").hidden = !user || user.role !== "admin";
-    document.querySelector("#header-role-badge").textContent = user?.role === "admin" ? "ADMIN" : "";
+    document.querySelector("#admin-nav").hidden = !isAdmin();
+    document.querySelector("#sidebar-name").textContent = user ? userName(user) : "Invité";
+    document.querySelector("#sidebar-role").textContent = user
+      ? (isAdmin() ? "Administrateur" : user.emailVerified ? "Email confirmé" : "Email à confirmer")
+      : "Invité";
+    document.querySelector("#sidebar-avatar").textContent = user ? userName(user).slice(0, 1).toUpperCase() : "?";
+    document.querySelector("#header-role-badge").hidden = !isAdmin();
+    document.querySelector("#header-role-badge").textContent = isAdmin() ? "ADMIN" : "";
     document.querySelector("#header-streak").textContent = currentStreak();
     document.querySelector("#header-elo").textContent = state.profile.elo;
     document.querySelector("#topbar-date").textContent = currentPage === "today"
@@ -267,7 +272,7 @@
       return `<button class="category-shortcut" data-home-theme="${escapeHtml(theme)}"><span>${THEME_ICONS[theme]}</span><strong>${escapeHtml(theme)}</strong><small>${metric.solved} résolu${metric.solved > 1 ? "s" : ""}</small></button>`;
     }).join("");
     main.innerHTML = `<section class="hero">
-      <div class="eyebrow">${user ? `Bienvenue dans l'arène, ${escapeHtml(user.username)}` : "Prêt·e pour un nouveau défi ?"}</div>
+      <div class="eyebrow">${user ? `Bienvenue dans l'arène, ${escapeHtml(userName(user))}` : "Prêt·e pour un nouveau défi ?"}</div>
       <h1>Entraîne ton esprit.</h1>
       <p class="hero-subtitle">Un défi par jour. Une course contre le chrono. Des maths à ta façon.</p>
     </section>
@@ -323,10 +328,10 @@
         <div class="category-card-top"><span class="category-icon">${THEME_ICONS[theme]}</span><span class="pill neutral">${metric.count} défi${metric.count === 1 ? "" : "s"}</span></div>
         <h2>${escapeHtml(theme)}</h2><p>${metric.count ? "Découvre des problèmes sélectionnés pour aiguiser tes réflexes." : "Aucun problème disponible pour le moment."}</p>
         <div class="category-metrics"><span><strong>${metric.solved}</strong> résolu${metric.solved > 1 ? "s" : ""}</span><span><strong>${metric.rate}%</strong> réussite</span><span><strong>${metric.attempts}</strong> essais</span></div>
-        <div class="category-actions"><button class="primary-button" data-practice-theme="${escapeHtml(theme)}" ${metric.count ? "" : "disabled"}>S'entraîner</button><button class="secondary-button" data-rush-category="${escapeHtml(theme)}" ${metric.count ? "" : "disabled"}>Rush ciblé${state.profile.plan === "pro" ? "" : " · Pro"}</button></div>
+        <div class="category-actions"><button class="primary-button" data-practice-theme="${escapeHtml(theme)}" ${metric.count ? "" : "disabled"}>S'entraîner</button><button class="secondary-button" data-rush-category="${escapeHtml(theme)}" ${metric.count ? "" : "disabled"}>Rush ciblé</button></div>
       </article>`;
     }).join("");
-    main.innerHTML = `<section class="page-heading"><div class="eyebrow">Entraînement ciblé</div><h1>Choisis une catégorie</h1><p>Progresse à ton rythme, mesure tes résultats et lance un Rush ciblé avec Pro.</p></section>
+    main.innerHTML = `<section class="page-heading"><div class="eyebrow">Entraînement ciblé</div><h1>Choisis une catégorie</h1><p>Progresse à ton rythme, mesure tes résultats et lance un Rush ciblé.</p></section>
       <div class="category-grid">${cards}</div>`;
     main.querySelectorAll("[data-practice-theme]").forEach(button => button.addEventListener("click", () => startPractice(button.dataset.practiceTheme)));
     main.querySelectorAll("[data-rush-category]").forEach(button => button.addEventListener("click", () => startRush(button.dataset.rushCategory)));
@@ -665,8 +670,7 @@
   function renderArchive() {
     const today = new Date();
     const rows = [];
-    const isPro = state.profile.plan === "pro";
-    const numberOfDays = isPro ? dayNumber(todayKey()) + 1 : 5;
+    const numberOfDays = dayNumber(todayKey()) + 1;
     const problemPool = allProblems().filter(problem =>
       (archiveTheme === "all" || problem.theme === archiveTheme) &&
       (archiveDifficulty === "all" || problem.difficulty === Number(archiveDifficulty))
@@ -688,8 +692,8 @@
         </button>`);
       }
     }
-    main.innerHTML = `<section class="page-heading"><div class="eyebrow">Tes défis ${isPro ? '<span class="pro-badge">PRO</span>' : ""}</div><h1>L'archive</h1><p>${isPro ? "Archive complète, filtrable par catégorie et difficulté." : "Les 5 derniers jours sont inclus avec le compte gratuit."}</p></section>
-      ${isPro ? `<div class="leaderboard-filters"><select class="field-select" id="archive-theme" aria-label="Filtrer par thème" style="width:auto"><option value="all">Tous les thèmes</option>${THEMES.map(theme => `<option value="${theme}" ${archiveTheme === theme ? "selected" : ""}>${theme}</option>`).join("")}</select><select class="field-select" id="archive-difficulty" aria-label="Filtrer par difficulté" style="width:auto"><option value="all">Toutes les difficultés</option>${[1, 2, 3, 4, 5].map(level => `<option value="${level}" ${archiveDifficulty === String(level) ? "selected" : ""}>${level} étoile${level > 1 ? "s" : ""}</option>`).join("")}</select></div>` : `<div class="status-banner muted">Passe à MathArena Pro pour consulter l'archive complète et utiliser les filtres.</div>`}
+    main.innerHTML = `<section class="page-heading"><div class="eyebrow">Tes défis</div><h1>L'archive</h1><p>Retrouve les défis passés et filtre-les par catégorie ou difficulté.</p></section>
+      <div class="leaderboard-filters"><select class="field-select" id="archive-theme" aria-label="Filtrer par thème" style="width:auto"><option value="all">Tous les thèmes</option>${THEMES.map(theme => `<option value="${theme}" ${archiveTheme === theme ? "selected" : ""}>${theme}</option>`).join("")}</select><select class="field-select" id="archive-difficulty" aria-label="Filtrer par difficulté" style="width:auto"><option value="all">Toutes les difficultés</option>${[1, 2, 3, 4, 5].map(level => `<option value="${level}" ${archiveDifficulty === String(level) ? "selected" : ""}>${level} étoile${level > 1 ? "s" : ""}</option>`).join("")}</select></div>
       <section class="panel"><div class="archive-list">${rows.length ? rows.join("") : '<div class="empty-state">Aucun défi ne correspond à ces filtres.</div>'}</div></section>`;
     const themeFilter = document.querySelector("#archive-theme");
     const difficultyFilter = document.querySelector("#archive-difficulty");
@@ -723,23 +727,10 @@
     return candidates[Math.floor(Math.random() * candidates.length)].id;
   }
 
-  function canStartRush() {
-    return state.profile.plan === "pro" ||
-      !state.rushSessions.some(session => session.date === todayKey());
-  }
-
   function startRush(category) {
     if (state.rush) {
       currentPage = "rush";
       render();
-      return;
-    }
-    if (category && state.profile.plan !== "pro") {
-      openProModal("Les sessions Rush par catégorie sont réservées à MathArena Pro.");
-      return;
-    }
-    if (!canStartRush()) {
-      openProModal("Tu as déjà joué ta session Rush gratuite aujourd'hui.");
       return;
     }
     const startedAt = Date.now();
@@ -766,7 +757,6 @@
 
   function renderRush() {
     const run = state.rush;
-    const completedToday = state.rushSessions.some(session => session.date === todayKey());
     if (run && Date.now() >= run.expiresAt) {
       finishRush("temps écoulé");
       renderRush();
@@ -777,17 +767,15 @@
     const timeLabel = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
     if (!run) {
       const last = state.lastRush;
-      main.innerHTML = `<section class="page-heading"><div class="eyebrow">Mode compétition ${state.profile.plan === "pro" ? '<span class="pro-badge">PRO</span>' : ""}</div><h1>Puzzle Rush</h1><p>Résous autant de défis que possible avant la fin du chrono. La difficulté monte au fil de ta série.</p></section>
+      main.innerHTML = `<section class="page-heading"><div class="eyebrow">Mode compétition</div><h1>Puzzle Rush</h1><p>Résous autant de défis que possible avant la fin du chrono. La difficulté monte au fil de ta série.</p></section>
         ${last ? `<div class="status-banner success">Dernière session : ${last.solved} bonne${last.solved > 1 ? "s" : ""} réponse${last.solved > 1 ? "s" : ""}, ${last.score} points · Elo ${last.eloChange >= 0 ? "+" : ""}${last.eloChange}.</div>` : ""}
         <section class="panel rush-card"><div class="rush-hero"><div><div class="eyebrow">3 minutes · 3 vies</div><h2 style="margin:8px 0">Prêt·e pour le sprint ?</h2><p class="hero-subtitle">Réponds vite et juste. Chaque erreur coûte une vie et fait baisser ton Elo.</p></div><div class="rush-clock">03:00</div></div>
           <div class="rush-meta"><span>❤️ ❤️ ❤️</span><span>Elo actuel : <strong>${state.profile.elo}</strong></span></div>
-          ${state.profile.plan !== "pro" && completedToday ? `<div class="status-banner muted" style="margin-top:18px">Ta session gratuite du jour est terminée. MathArena Pro débloque le Rush illimité.</div><button class="primary-button" data-action="open-pro">Découvrir Pro</button>` : `<button class="primary-button" data-action="start-rush">${run ? "Reprendre ma session" : "Lancer le Rush"}</button>${state.profile.plan !== "pro" ? '<p class="hint-count" style="margin-top:12px">1 session gratuite par jour · abonnement Pro pour jouer sans limite</p>' : ""}`}
-          ${state.profile.plan === "pro" ? `<div class="rush-category-picker"><span class="hint-count" style="width:100%">Rush par catégorie</span>${THEMES.map(theme => `<button class="filter-chip" data-rush-theme="${escapeHtml(theme)}">${THEME_ICONS[theme]} ${escapeHtml(theme)}</button>`).join("")}</div>` : `<p class="hint-count" style="margin-top:13px">Le Rush ciblé par catégorie est inclus dans MathArena Pro.</p>`}
+          <button class="primary-button" data-action="start-rush">${run ? "Reprendre ma session" : "Lancer le Rush"}</button>
+          <div class="rush-category-picker"><span class="hint-count" style="width:100%">Rush par catégorie</span>${THEMES.map(theme => `<button class="filter-chip" data-rush-theme="${escapeHtml(theme)}">${THEME_ICONS[theme]} ${escapeHtml(theme)}</button>`).join("")}</div>
         </section>`;
       const start = main.querySelector('[data-action="start-rush"]');
       if (start) start.addEventListener("click", () => startRush());
-      const pro = main.querySelector('[data-action="open-pro"]');
-      if (pro) pro.addEventListener("click", () => openProModal("Le Rush illimité fait partie de MathArena Pro."));
       main.querySelectorAll("[data-rush-theme]").forEach(button => button.addEventListener("click", () => startRush(button.dataset.rushTheme)));
       return;
     }
@@ -903,7 +891,7 @@
         <button class="filter-chip ${leaderboardMode === "streak" ? "active" : ""}" data-leader-mode="streak">🔥 Série (Streak)</button>
         <button class="filter-chip ${leaderboardMode === "contributors" ? "active" : ""}" data-leader-mode="contributors">✍️ Contributeurs</button>
       </div>
-      <div style="overflow-x:auto"><table class="leaderboard-table"><thead><tr><th>Rang</th><th>Joueur</th><th>${label}</th></tr></thead><tbody>${players.map((player, index) => `<tr class="${player.isMe ? "me" : ""}"><td class="leader-rank">${index + 1}</td><td class="leader-player">${escapeHtml(player.name)}${player.isMe && state.profile.plan === "pro" ? ' <span class="pro-badge">PRO</span>' : ""}</td><td>${player[key]}</td></tr>`).join("")}</tbody></table></div>
+      <div style="overflow-x:auto"><table class="leaderboard-table"><thead><tr><th>Rang</th><th>Joueur</th><th>${label}</th></tr></thead><tbody>${players.map((player, index) => `<tr class="${player.isMe ? "me" : ""}"><td class="leader-rank">${index + 1}</td><td class="leader-player">${escapeHtml(player.name)}</td><td>${player[key]}</td></tr>`).join("")}</tbody></table></div>
       <p class="hint-count" style="margin:14px 0 0">Les autres joueurs sont simulés localement. Un backend sera nécessaire pour un classement partagé en direct.</p></section>`;
     main.querySelectorAll("[data-leader-mode]").forEach(button => button.addEventListener("click", () => {
       leaderboardMode = button.dataset.leaderMode;
@@ -1004,35 +992,15 @@
   }
 
   function renderPro() {
-    const isPro = state.profile.plan === "pro";
-    main.innerHTML = `<section class="pro-hero"><div class="eyebrow">MathArena ${isPro ? '<span class="pro-badge">PRO ACTIF</span>' : "Pro"}</div><h1>Plus de défis. Plus de progression.</h1><p>Une expérience pensée pour celles et ceux qui veulent s'entraîner sans limite, explorer leurs statistiques et retrouver tous leurs défis.</p>
-      <div class="plan-switch" aria-label="Simuler un abonnement"><button class="${!isPro ? "active" : ""}" data-plan="free">Gratuit</button><button class="${isPro ? "active" : ""}" data-plan="pro">MathArena Pro</button></div>
-      <p class="hint-count" style="margin:12px auto 0">Mode démo : aucun paiement n'est effectué. Le bouton pourra être relié à Stripe Checkout ultérieurement.</p></section>
+    main.innerHTML = `<section class="pro-hero"><div class="eyebrow">MathArena · Mode invité</div><h1>Tout est ouvert.</h1><p>Joue, entraîne-toi par catégorie et consulte tes statistiques sans créer de compte ni souscrire d’abonnement.</p></section>
       <div class="pro-grid">
-        <div class="pro-feature"><span>♾️</span><strong>Rush illimité</strong><span>Enchaîne les sessions et fais évoluer ton Elo à chaque partie.</span></div>
-        <div class="pro-feature"><span>🗂️</span><strong>Archive complète</strong><span>Explore les défis passés avec des filtres par thème et difficulté.</span></div>
-        <div class="pro-feature"><span>📈</span><strong>Stats avancées</strong><span>Visualise ton Elo et ton taux de réussite par thème.</span></div>
+        <div class="pro-feature"><span>⚡</span><strong>Rush sans limite</strong><span>Enchaîne les parties chronométrées, seul ou par catégorie.</span></div>
+        <div class="pro-feature"><span>🗂️</span><strong>Archive complète</strong><span>Retrouve les défis passés et filtre-les par thème ou difficulté.</span></div>
+        <div class="pro-feature"><span>📈</span><strong>Statistiques incluses</strong><span>Consulte ta progression et tes résultats par thème sur cet appareil.</span></div>
       </div>
-      <section class="panel"><h2>Ce qui est inclus</h2><div class="profile-columns"><div><p>✓ Problème quotidien et progression locale</p><p>✓ Un Rush par jour et archive des 5 derniers jours</p><p>✓ Classement de démonstration et communauté</p></div><div><p>✓ Toutes les fonctions gratuites</p><p>✓ Sessions Rush sans limite</p><p>✓ Historique complet et statistiques détaillées</p></div></div><button class="primary-button" data-plan="${isPro ? "free" : "pro"}">${isPro ? "Revenir au compte gratuit (démo)" : "Activer Pro (démo)"}</button></section>`;
-    main.querySelectorAll("[data-plan]").forEach(button => button.addEventListener("click", () => setPlan(button.dataset.plan)));
-  }
-
-  function openProModal(message = "Débloque toutes les façons de t'entraîner avec MathArena Pro.") {
-    const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
-    backdrop.innerHTML = `<section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pro-modal-title"><div class="eyebrow">MathArena Pro</div><h2 id="pro-modal-title">Passe au niveau supérieur</h2><p>${escapeHtml(message)}</p><ul><li>Rush illimité et progression Elo</li><li>Archive complète avec filtres</li><li>Graphiques avancés de progression</li></ul><p class="hint-count">Abonnement simulé — aucun paiement réel.</p><div class="modal-actions"><button class="secondary-button" data-close>Plus tard</button><button class="primary-button" data-activate>Activer Pro</button></div></section>`;
-    document.body.appendChild(backdrop);
-    backdrop.addEventListener("click", event => {
-      if (event.target === backdrop || event.target.closest("[data-close]")) backdrop.remove();
-      if (event.target.closest("[data-activate]")) { backdrop.remove(); setPlan("pro"); }
-    });
-  }
-
-  function setPlan(plan) {
-    state.profile.plan = plan === "pro" ? "pro" : "free";
-    saveState();
-    showToast(state.profile.plan === "pro" ? "Mode Pro activé pour cette démonstration !" : "Compte gratuit activé.");
-    render();
+      <section class="panel"><h2>Progression locale</h2><p>Ta progression est enregistrée dans le navigateur de cet appareil. Elle n’est pas synchronisée avec un compte en ligne.</p><div class="result-actions"><button class="primary-button" data-open-rush>Lancer un Rush</button><button class="secondary-button" data-open-archive>Ouvrir l’archive</button></div></section>`;
+    main.querySelector("[data-open-rush]").addEventListener("click", () => { currentPage = "rush"; render(); });
+    main.querySelector("[data-open-archive]").addEventListener("click", () => { currentPage = "archive"; render(); });
   }
 
   function renderAdmin() {
@@ -1069,7 +1037,7 @@
           <select class="field-select" aria-label="Difficulté de ${escapeHtml(problem.title)}" data-edit-difficulty="${escapeHtml(problem.id)}">${[1, 2, 3, 4, 5].map(level => `<option value="${level}" ${level === problem.difficulty ? "selected" : ""}>${level}★</option>`).join("")}</select><button class="danger-button" data-delete-problem="${escapeHtml(problem.id)}" ${catalogue.length <= 1 ? "disabled" : ""}>Supprimer</button></div>
         </div>`).join("")}</div></section>
       </div>
-      <p class="auth-note" style="margin-top:16px">Le rôle Admin et le code d'invitation sont simulés côté navigateur : ils ne constituent pas une protection réelle. En production, applique les droits dans Supabase (RLS) et déplace les clés côté serveur.</p>`;
+      <p class="auth-note" style="margin-top:16px">Les outils d’administration ne sont pas disponibles en mode invité.</p>`;
     mathTypeset();
     document.querySelector("#schedule-form").addEventListener("submit", event => {
       event.preventDefault();
@@ -1207,7 +1175,6 @@
   }
 
   function renderProfile() {
-    const user = currentUser();
     const solved = resolvedRecords();
     const points = solved.reduce((sum, [, record]) => sum + (record.points || 0), 0);
     const usedHints = solved.filter(([, record]) => record.hints > 0).length;
@@ -1218,7 +1185,6 @@
       return `<div class="theme-progress"><div class="progress-label"><strong>${theme}</strong><span>${count}/${total} défi${total > 1 ? "s" : ""}</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div></div>`;
     }).join("");
     const recent = solved.slice().sort(([a], [b]) => b.localeCompare(a)).slice(0, 5);
-    const isPro = state.profile.plan === "pro";
     const rushResults = state.rushHistory;
     const chartResults = rushResults.length ? rushResults.slice(-8) : [{ elo: 1200 }, { elo: 1200 }];
     const eloValues = chartResults.map(item => item.elo);
@@ -1235,21 +1201,8 @@
       const rate = results.length ? Math.round(right / results.length * 100) : 0;
       return `<div class="theme-progress"><div class="progress-label"><strong>${theme}</strong><span>${rate}% (${right}/${results.length})</span></div><div class="progress-track"><div class="progress-fill" style="width:${rate}%"></div></div></div>`;
     }).join("");
-    const accountPanel = user
-      ? `<section class="panel"><div class="account-summary"><span class="profile-avatar">${escapeHtml(user.username.slice(0, 1).toUpperCase())}</span><div><h2 style="margin:0 0 4px">${escapeHtml(user.username)} ${user.role === "admin" ? '<span class="pro-badge">ADMIN</span>' : ""}</h2><span class="hint-count">${escapeHtml(user.email)} · ${user.role === "admin" ? "Administrateur" : "Joueur"}</span></div></div><p class="auth-note">Compte de démonstration conservé dans ce navigateur. Pour un vrai service, délègue l'authentification à Supabase Auth.</p><button class="secondary-button" data-logout>Se déconnecter</button></section>`
-      : `<section class="panel"><h2>Connexion / Inscription</h2><div class="auth-tabs"><button class="${authMode === "signup" ? "active" : ""}" data-auth-mode="signup">Créer un compte</button><button class="${authMode === "login" ? "active" : ""}" data-auth-mode="login">Se connecter</button></div>
-        <form class="auth-form" id="auth-form">
-          ${authMode === "signup" ? `<div class="field-group"><label for="auth-username">Nom d'utilisateur</label><input class="field-input" id="auth-username" name="username" required maxlength="24" autocomplete="username" placeholder="Ex. Ada"></div>` : ""}
-          <div class="field-group"><label for="auth-email">Email</label><input class="field-input" id="auth-email" name="email" type="email" required autocomplete="email" placeholder="toi@exemple.fr"></div>
-          <div class="field-group"><label for="auth-password">Mot de passe de démonstration</label><input class="field-input" id="auth-password" name="password" type="password" required minlength="4" autocomplete="${authMode === "signup" ? "new-password" : "current-password"}" placeholder="4 caractères minimum"></div>
-          ${authMode === "signup" ? `<div class="field-group"><label for="auth-invite">Code d'invitation Administrateur (facultatif)</label><input class="field-input" id="auth-invite" name="invite" placeholder="Laisser vide pour un compte joueur"></div>` : ""}
-          <button class="primary-button" type="submit">${authMode === "signup" ? "Créer mon compte local" : "Connexion"}</button>
-          <p id="auth-feedback" class="feedback" aria-live="polite"></p>
-        </form>
-        <p class="auth-note">Démo locale uniquement : ne saisis pas un vrai mot de passe. Le code de test Admin est <strong>ADMIN-2026</strong> ; en production, cette autorisation devra être vérifiée côté serveur.</p>
-      </section>`;
     main.innerHTML = `<section class="page-heading"><div class="eyebrow">Ta progression</div><h1>Profil &amp; statistiques</h1><p>Chaque tentative te rapproche d'une nouvelle idée.</p></section>
-      <div class="profile-columns">${accountPanel}<section class="panel"><h2>Abonnement</h2><p class="hero-subtitle">Les avantages Pro sont simulés pour ce prototype.</p><div class="plan-switch" style="margin-top:13px"><button class="${!isPro ? "active" : ""}" data-plan="free">Gratuit</button><button class="${isPro ? "active" : ""}" data-plan="pro">MathArena Pro</button></div>${isPro ? '<span class="pro-badge" style="margin-left:9px">PRO ACTIF</span>' : ""}</section></div>
+      <section class="panel"><h2>Mode invité</h2><p>Tu joues sans compte. Tes résultats restent enregistrés dans le navigateur de cet appareil.</p></section>
       <div class="stats-grid">
         <div class="stat-card"><div class="stat-value">${currentStreak()} 🔥</div><div class="stat-label">Série actuelle</div></div>
         <div class="stat-card"><div class="stat-value">${bestStreak()}</div><div class="stat-label">Meilleure série</div></div>
@@ -1263,86 +1216,10 @@
           ${recent.length ? `<h2 style="margin-top:24px">Dernières réussites</h2>${recent.map(([date, record]) => `<div class="progress-label"><span>${escapeHtml(formatDate(date, { day: "numeric", month: "short" }))} · ${escapeHtml(record.theme || "")}</span><strong>+${record.points || 0} pts</strong></div>`).join("")}` : `<div class="empty-state"><div class="empty-icon">🧠</div>Ton premier défi t'attend aujourd'hui !</div>`}
         </section>
       </div>
-      ${isPro ? `<div class="profile-columns" style="margin-top:18px"><section class="panel"><h2>Progression Elo <span class="pro-badge">PRO</span></h2><div class="progress-label"><span>Rush rating</span><strong>${state.profile.elo}</strong></div><svg class="elo-chart" viewBox="0 0 400 130" role="img" aria-label="Graphique de progression Elo"><line class="chart-axis" x1="10" y1="110" x2="390" y2="110"></line><line class="chart-axis" x1="10" y1="20" x2="10" y2="110"></line><polyline points="${eloPoints}"></polyline></svg><span class="hint-count">${rushResults.length} session${rushResults.length === 1 ? "" : "s"} enregistrée${rushResults.length === 1 ? "" : "s"}</span></section><section class="panel"><h2>Taux de réussite par thème <span class="pro-badge">PRO</span></h2>${rushByTheme}</section></div>` : `<section class="panel" style="margin-top:18px"><h2>Statistiques avancées <span class="pro-badge">PRO</span></h2><p class="hero-subtitle">Débloque le graphique Elo et ton taux de réussite par thème avec MathArena Pro.</p><button class="secondary-button" data-open-pro>Découvrir Pro</button></section>`}`;
-    main.querySelectorAll("[data-plan]").forEach(button => button.addEventListener("click", () => setPlan(button.dataset.plan)));
-    main.querySelectorAll("[data-auth-mode]").forEach(button => button.addEventListener("click", () => {
-      authMode = button.dataset.authMode;
-      renderProfile();
-    }));
-    const authForm = main.querySelector("#auth-form");
-    if (authForm) authForm.addEventListener("submit", event => {
-      event.preventDefault();
-      submitAuth();
-    });
-    const logout = main.querySelector("[data-logout]");
-    if (logout) logout.addEventListener("click", logoutUser);
-    const openPro = main.querySelector("[data-open-pro]");
-    if (openPro) openPro.addEventListener("click", () => openProModal());
-  }
-
-  async function passwordDigest(password) {
-    if (!globalThis.crypto?.subtle || typeof TextEncoder === "undefined") {
-      throw new Error("Le navigateur ne permet pas de vérifier ce compte local. Essaie une version récente de Chrome ou Edge.");
-    }
-    const bytes = new TextEncoder().encode(password);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-  }
-
-  async function submitAuth() {
-    const form = document.querySelector("#auth-form");
-    const feedback = document.querySelector("#auth-feedback");
-    const data = new FormData(form);
-    const email = String(data.get("email") || "").trim().toLowerCase();
-    const password = String(data.get("password") || "");
-    try {
-      const passwordHash = await passwordDigest(password);
-      if (authMode === "signup") {
-        const username = String(data.get("username") || "").trim();
-        if (state.users.some(user => user.email === email)) {
-          feedback.textContent = "Cette adresse est déjà liée à un compte local.";
-          return;
-        }
-        const invite = String(data.get("invite") || "").trim();
-        const role = invite === ADMIN_INVITE_CODE ? "admin" : "user";
-        const newUser = {
-          id: `user-${Date.now()}`,
-          username,
-          email,
-          passwordHash,
-          role,
-          createdAt: todayKey()
-        };
-        state.users.push(newUser);
-        state.profile.userId = newUser.id;
-        state.profile.plan = "free";
-        saveState();
-        showToast(role === "admin" ? "Compte Admin créé. Les outils de modération sont activés." : "Compte joueur créé. Bienvenue dans l'arène !");
-      } else {
-        const user = state.users.find(account => account.email === email && account.passwordHash === passwordHash);
-        if (!user) {
-          feedback.textContent = "Email ou mot de passe incorrect.";
-          return;
-        }
-        state.profile.userId = user.id;
-        saveState();
-        showToast(`Content de te revoir, ${user.username} !`);
-      }
-      currentPage = "home";
-      render();
-    } catch (error) {
-      feedback.textContent = error.message;
-      console.error("Échec de l'authentification locale.", error);
-    }
-  }
-
-  function logoutUser() {
-    state.profile.userId = null;
-    state.profile.plan = "free";
-    authMode = "login";
-    saveState();
-    showToast("Tu es déconnecté·e.");
-    render();
+      <div class="profile-columns" style="margin-top:18px">
+        <section class="panel"><h2>Progression Rush</h2><div class="progress-label"><span>Elo actuel</span><strong>${state.profile.elo}</strong></div><svg class="elo-chart" viewBox="0 0 400 130" role="img" aria-label="Graphique de progression Elo"><line class="chart-axis" x1="10" y1="110" x2="390" y2="110"></line><line class="chart-axis" x1="10" y1="20" x2="10" y2="110"></line><polyline points="${eloPoints}"></polyline></svg><span class="hint-count">${rushResults.length} session${rushResults.length === 1 ? "" : "s"} jouée${rushResults.length === 1 ? "" : "s"}</span></section>
+        <section class="panel"><h2>Réussite par thème</h2>${rushByTheme}</section>
+      </div>`;
   }
 
   function showToast(message) {
@@ -1356,7 +1233,7 @@
     event.preventDefault();
     const requestedPage = button.dataset.page;
     if (requestedPage === "admin" && !isAdmin()) {
-      showToast("Le panneau d'administration est réservé aux comptes Admin.");
+      showToast("Les outils d’administration ne sont pas disponibles en mode invité.");
       return;
     }
     currentPage = requestedPage;
