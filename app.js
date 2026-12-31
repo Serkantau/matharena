@@ -14,6 +14,16 @@
     "Logique / Probabilités": "🎲"
   };
   const RUSH_LIMIT_MS = 3 * 60 * 1000;
+  const MAX_LIVES = 5;
+  const MAX_COINS = 12;
+  const HINT_COST = 2;
+  const STREAK_COIN_REWARDS = [
+    { days: 3, coins: 1 },
+    { days: 7, coins: 1 },
+    { days: 14, coins: 1 },
+    { days: 30, coins: 3 }
+  ];
+  const COMMUNITY_COIN_COOLDOWN_DAYS = 7;
   const COMMUNITY_SEEDS = [{
     id: "community-welcome",
     title: "Carré malin",
@@ -50,9 +60,20 @@
   let practiceTheme = "";
   let practiceIndex = 0;
   let practiceSolved = false;
+  let practiceFailed = false;
+  let practiceLives = MAX_LIVES;
+  let practiceHints = 0;
   let toastTimer;
   let rushTimer;
   state = loadState();
+  if (state.practiceRun) {
+    practiceTheme = state.practiceRun.theme;
+    practiceIndex = state.practiceRun.index;
+    practiceLives = state.practiceRun.lives;
+    practiceHints = state.practiceRun.hints;
+    practiceSolved = state.practiceRun.solved;
+    practiceFailed = state.practiceRun.failed;
+  }
 
   function todayKey(date = new Date()) {
     const y = date.getFullYear();
@@ -74,9 +95,13 @@
       problemEdits: {},
       scheduledProblems: {},
       practiceStats: {},
+      practiceRun: null,
       rushSessions: [],
       rushHistory: [],
       rushUsedIds: [],
+      coins: 0,
+      claimedStreakRewards: [],
+      lastCommunityCoinDate: null,
       community: [{
         ...COMMUNITY_SEEDS[0],
         votes: { ...COMMUNITY_SEEDS[0].votes },
@@ -101,9 +126,30 @@
       loaded.problemEdits = isRecord(loaded.problemEdits) ? loaded.problemEdits : {};
       loaded.scheduledProblems = isRecord(loaded.scheduledProblems) ? loaded.scheduledProblems : {};
       loaded.practiceStats = isRecord(loaded.practiceStats) ? loaded.practiceStats : {};
+      loaded.practiceRun = isRecord(loaded.practiceRun) && THEMES.includes(loaded.practiceRun.theme)
+        ? {
+          theme: loaded.practiceRun.theme,
+          index: Number.isFinite(loaded.practiceRun.index) ? Math.max(0, Math.floor(loaded.practiceRun.index)) : 0,
+          lives: Number.isFinite(loaded.practiceRun.lives) ? Math.max(0, Math.min(MAX_LIVES, loaded.practiceRun.lives)) : MAX_LIVES,
+          hints: Number.isFinite(loaded.practiceRun.hints) ? Math.max(0, Math.min(3, loaded.practiceRun.hints)) : 0,
+          solved: loaded.practiceRun.solved === true,
+          failed: loaded.practiceRun.failed === true
+        }
+        : null;
       loaded.rushSessions = Array.isArray(loaded.rushSessions) ? loaded.rushSessions : [];
       loaded.rushHistory = Array.isArray(loaded.rushHistory) ? loaded.rushHistory : [];
       loaded.rushUsedIds = Array.isArray(loaded.rushUsedIds) ? loaded.rushUsedIds : [];
+      loaded.rush = isRecord(loaded.rush) ? loaded.rush : null;
+      if (loaded.rush) {
+        if (loaded.rush.maxLives !== MAX_LIVES) loaded.rush.lives = MAX_LIVES;
+        loaded.rush.maxLives = MAX_LIVES;
+        loaded.rush.lives = Number.isFinite(loaded.rush.lives) ? Math.max(0, Math.min(MAX_LIVES, loaded.rush.lives)) : MAX_LIVES;
+        loaded.rush.hintsUsed = Number.isFinite(loaded.rush.hintsUsed) ? Math.max(0, Math.min(3, loaded.rush.hintsUsed)) : 0;
+      }
+      const savedCoins = Number(loaded.coins);
+      loaded.coins = Number.isFinite(savedCoins) ? Math.max(0, Math.min(MAX_COINS, Math.floor(savedCoins))) : 0;
+      loaded.claimedStreakRewards = Array.isArray(loaded.claimedStreakRewards) ? loaded.claimedStreakRewards : [];
+      loaded.lastCommunityCoinDate = typeof loaded.lastCommunityCoinDate === "string" ? loaded.lastCommunityCoinDate : null;
       loaded.community = Array.isArray(loaded.community) ? loaded.community : [];
       if (!loaded.community.some(problem => problem.id === "community-welcome")) {
         loaded.community.unshift({ ...COMMUNITY_SEEDS[0], votes: { ...COMMUNITY_SEEDS[0].votes }, voted: {} });
@@ -160,13 +206,21 @@
         problemId: problem.id,
         theme: problem.theme,
         attempts: 0,
+        lives: MAX_LIVES,
         hints: 0,
         status: "untried",
+        failReason: "",
         points: 0,
         training: dateKey !== todayKey()
       };
     }
-    return state.days[dateKey];
+    const record = state.days[dateKey];
+    record.attempts = Number.isFinite(record.attempts) ? Math.max(0, record.attempts) : 0;
+    record.hints = Number.isFinite(record.hints) ? Math.max(0, record.hints) : 0;
+    if (!Number.isFinite(record.lives)) record.lives = Math.max(0, MAX_LIVES - record.attempts);
+    record.lives = Math.max(0, Math.min(MAX_LIVES, record.lives));
+    if (record.status === "failed" && !record.failReason) record.failReason = "abandoned";
+    return record;
   }
 
   function currentUser() {
@@ -305,7 +359,7 @@
         </section>
         <section class="dashboard-card"><div class="dashboard-section-heading"><h2>Accès rapide</h2></div>
           <div class="quick-actions">
-            <button class="quick-action" data-home-action="rush"><span class="quick-action-icon">⚡</span><span class="quick-action-copy"><strong>Lancer un Rush</strong><small>3 minutes · 3 vies · Elo en jeu</small></span><span class="profile-arrow">›</span></button>
+            <button class="quick-action" data-home-action="rush"><span class="quick-action-icon">⚡</span><span class="quick-action-copy"><strong>Lancer un Rush</strong><small>3 minutes · ${MAX_LIVES} vies · Elo en jeu</small></span><span class="profile-arrow">›</span></button>
             <button class="quick-action" data-home-action="categories"><span class="quick-action-icon">▦</span><span class="quick-action-copy"><strong>Choisir une catégorie</strong><small>Entraîne-toi sur ton thème préféré</small></span><span class="profile-arrow">›</span></button>
           </div>
         </section>
@@ -340,11 +394,29 @@
   }
 
   function startPractice(theme) {
-    practiceTheme = theme;
-    practiceIndex = 0;
-    practiceSolved = false;
+    if (!state.practiceRun || state.practiceRun.theme !== theme) {
+      practiceTheme = theme;
+      practiceIndex = 0;
+      practiceSolved = false;
+      practiceFailed = false;
+      practiceLives = MAX_LIVES;
+      practiceHints = 0;
+      savePracticeRun();
+    }
     currentPage = "practice";
     render();
+  }
+
+  function savePracticeRun() {
+    state.practiceRun = {
+      theme: practiceTheme,
+      index: practiceIndex,
+      lives: practiceLives,
+      hints: practiceHints,
+      solved: practiceSolved,
+      failed: practiceFailed
+    };
+    saveState();
   }
 
   function renderCategoryPractice() {
@@ -356,13 +428,20 @@
     }
     const problem = problems[practiceIndex % problems.length];
     const stats = state.practiceStats[practiceTheme] || { attempts: 0, solved: 0 };
+    const practiceFinished = practiceSolved || practiceFailed;
     main.innerHTML = `<section class="page-heading"><button class="text-button" data-practice-back>← Toutes les catégories</button><div class="eyebrow">${THEME_ICONS[practiceTheme]} Entraînement ciblé</div><h1>${escapeHtml(practiceTheme)}</h1><p>Problème ${practiceIndex % problems.length + 1} sur ${problems.length} · ${stats.solved} résolu${stats.solved > 1 ? "s" : ""}</p></section>
       <article class="challenge-card${practiceSolved ? " win" : ""}">
         <div class="challenge-topline"><span class="pill">${escapeHtml(problem.theme)}</span>${stars(problem.difficulty)}</div>
         <h2 class="challenge-title">${escapeHtml(problem.title)}</h2><div class="statement">${escapeHtml(problem.statement)}</div>
         ${problem.widget ? renderWidget(problem.widget, {}) : ""}
-        <form id="practice-form" novalidate><label class="form-label" for="practice-answer">Ta réponse</label><div class="answer-row"><input id="practice-answer" class="answer-input" inputmode="decimal" autocomplete="off" placeholder="Nombre, décimal ou fraction" ${practiceSolved ? "disabled" : ""}><button class="primary-button" type="submit" ${practiceSolved ? "disabled" : ""}>Valider</button></div><p id="practice-feedback" class="feedback" aria-live="polite"></p></form>
-        ${practiceSolved ? `<section class="solution-box"><h3>✓ Bonne réponse !</h3>${problem.solution.map((step, index) => `<p class="solution-step"><span class="step-number">${index + 1}</span><span>${escapeHtml(step)}</span></p>`).join("")}<button class="primary-button" data-practice-next>Prochain problème →</button></section>` : ""}
+        <form id="practice-form" novalidate><label class="form-label" for="practice-answer">Ta réponse</label><div class="answer-row"><input id="practice-answer" class="answer-input" inputmode="decimal" autocomplete="off" placeholder="Nombre, décimal ou fraction" ${practiceFinished ? "disabled" : ""}><button class="primary-button" type="submit" ${practiceFinished ? "disabled" : ""}>Valider</button></div><p id="practice-feedback" class="feedback" aria-live="polite"></p>
+          <div class="below-form"><span class="hint-count"><span id="practice-life-hearts" class="rush-lives">${"♥ ".repeat(practiceLives)}${"♡ ".repeat(MAX_LIVES - practiceLives)}</span><span id="practice-life-count">${practiceLives}/${MAX_LIVES} vies restantes</span></span></div>
+        </form>
+        <section class="hint-section"><div class="hint-heading"><strong>🪙 Bonus indices</strong><span class="hint-count">${practiceHints}/3 · ${HINT_COST} pièces par indice</span></div>
+          ${practiceHints ? `<ol class="hint-list">${problem.hints.slice(0, practiceHints).map((hint, index) => `<li class="hint-item"><span class="hint-label">Indice ${index + 1} :</span>${escapeHtml(hint)}</li>`).join("")}</ol>` : ""}
+          ${!practiceFinished && practiceHints < problem.hints.length ? `<button class="text-button" data-practice-hint>Acheter l'indice ${practiceHints + 1} · ${HINT_COST} pièces (solde : ${state.coins}) →</button>` : ""}
+        </section>
+        ${practiceFinished ? `<section class="solution-box"><h3>${practiceSolved ? "✓ Bonne réponse !" : "Vies épuisées — voici la correction"}</h3>${problem.solution.map((step, index) => `<p class="solution-step"><span class="step-number">${index + 1}</span><span>${escapeHtml(step)}</span></p>`).join("")}<button class="primary-button" data-practice-next>Prochain problème →</button></section>` : ""}
       </article>`;
     mathTypeset();
     if (problem.widget) bindWidget(problem.widget, {});
@@ -377,13 +456,23 @@
         if (Math.abs(answer - problem.answer.value) <= problem.answer.tolerance) {
           state.practiceStats[practiceTheme].solved++;
           practiceSolved = true;
-          saveState();
+          savePracticeRun();
           renderCategoryPractice();
         } else {
-          saveState();
+          practiceLives--;
+          if (practiceLives <= 0) {
+            practiceLives = 0;
+            practiceFailed = true;
+            savePracticeRun();
+            renderCategoryPractice();
+            return;
+          }
+          savePracticeRun();
           feedback.textContent = "Pas encore. Reprends les données de l'énoncé et réessaie.";
           feedback.className = "feedback encourage";
           input.setAttribute("aria-invalid", "true");
+          document.querySelector("#practice-life-hearts").textContent = `${"♥ ".repeat(practiceLives)}${"♡ ".repeat(MAX_LIVES - practiceLives)}`;
+          document.querySelector("#practice-life-count").textContent = `${practiceLives}/${MAX_LIVES} vies restantes`;
         }
       } catch (error) {
         feedback.textContent = error.message;
@@ -392,7 +481,23 @@
     const back = main.querySelector("[data-practice-back]");
     if (back) back.addEventListener("click", () => { currentPage = "categories"; render(); });
     const next = main.querySelector("[data-practice-next]");
-    if (next) next.addEventListener("click", () => { practiceIndex++; practiceSolved = false; renderCategoryPractice(); });
+    if (next) next.addEventListener("click", () => {
+      practiceIndex++;
+      practiceSolved = false;
+      practiceFailed = false;
+      practiceLives = MAX_LIVES;
+      practiceHints = 0;
+      savePracticeRun();
+      renderCategoryPractice();
+    });
+    const buyHint = main.querySelector("[data-practice-hint]");
+    if (buyHint) buyHint.addEventListener("click", () => {
+      if (!spendCoins(HINT_COST)) return;
+      practiceHints++;
+      savePracticeRun();
+      renderCategoryPractice();
+      showToast("Indice débloqué pour 2 pièces.");
+    });
   }
 
   function renderChallenge(dateKey) {
@@ -404,7 +509,7 @@
     const statusBanner = isSolved
       ? `<div class="status-banner success">Défi résolu ${isToday ? "— bravo !" : "— bien joué !"} ${record.training ? "Entraînement : aucun point ni jour de série ajouté." : `Tu as gagné ${record.points} points.`}</div>`
       : isFailed
-        ? `<div class="status-banner muted">Ce défi a été abandonné. Tu peux toujours revoir la correction.</div>`
+        ? `<div class="status-banner muted">${record.failReason === "lives" ? `Tu as épuisé tes ${MAX_LIVES} vies.` : "Ce défi a été abandonné."} Tu peux toujours revoir la correction.</div>`
         : !isToday
           ? `<div class="status-banner muted">Mode entraînement — ta progression d'aujourd'hui n'est pas affectée.</div>`
           : "";
@@ -433,7 +538,7 @@
             </div>
             <p class="feedback" id="answer-feedback" aria-live="polite"></p>
             <div class="below-form">
-              <span class="hint-count">Essais : <strong id="attempt-count">${record.attempts}</strong></span>
+              <span class="hint-count">Essais : <strong id="attempt-count">${record.attempts}</strong> · <span id="daily-life-hearts" class="rush-lives">${"♥ ".repeat(record.lives)}${"♡ ".repeat(MAX_LIVES - record.lives)}</span> <span id="daily-life-count">${record.lives}/${MAX_LIVES} vies</span></span>
               <button class="text-button" type="button" data-action="give-up">Abandonner et voir la solution</button>
             </div>
           </form>
@@ -458,7 +563,7 @@
         : `<span class="hint-label">Indice ${index + 1} :</span>Indice verrouillé`}</li>`;
     }).join("")}</ol>
     ${record.hints < 3 && record.status !== "solved" && record.status !== "failed"
-      ? `<button class="text-button" data-action="hint">Débloquer l'indice ${record.hints + 1} <span aria-hidden="true">→</span></button>`
+      ? `<button class="text-button" data-action="hint">Acheter l'indice ${record.hints + 1} · ${HINT_COST} pièces (solde : ${state.coins}) <span aria-hidden="true">→</span></button>`
       : ""}`;
   }
 
@@ -622,14 +727,27 @@
       if (Math.abs(value - problem.answer.value) <= problem.answer.tolerance) {
         record.status = "solved";
         record.points = record.training ? 0 : Math.max(10, problem.difficulty * 100 - record.hints * 15);
+        const coinsEarned = record.training ? 0 : awardStreakCoins();
         saveState();
         render();
+        if (coinsEarned) showToast(`Bravo ! Tu gagnes ${coinsEarned} pièce${coinsEarned > 1 ? "s" : ""} de série.`);
         document.querySelector(".challenge-card").classList.add("win");
       } else {
+        record.lives--;
+        if (record.lives <= 0) {
+          record.lives = 0;
+          record.status = "failed";
+          record.failReason = "lives";
+          saveState();
+          renderChallenge(dateKey);
+          return;
+        }
         saveState();
         feedback.textContent = "Pas tout à fait… Vérifie tes calculs et réessaie, tu peux le faire !";
         feedback.className = "feedback encourage";
         input.setAttribute("aria-invalid", "true");
+        document.querySelector("#daily-life-hearts").textContent = `${"♥ ".repeat(record.lives)}${"♡ ".repeat(MAX_LIVES - record.lives)}`;
+        document.querySelector("#daily-life-count").textContent = `${record.lives}/${MAX_LIVES} vies`;
         card.classList.remove("shake");
         void card.offsetWidth;
         card.classList.add("shake");
@@ -643,9 +761,11 @@
 
   function unlockHint(dateKey, record) {
     if (record.hints >= 3 || record.status === "solved" || record.status === "failed") return;
+    if (!spendCoins(HINT_COST)) return;
     record.hints++;
     saveState();
     renderChallenge(dateKey);
+    showToast("Indice débloqué pour 2 pièces.");
   }
 
   function giveUp(dateKey, record) {
@@ -654,6 +774,7 @@
       return;
     }
     record.status = "failed";
+    record.failReason = "abandoned";
     saveState();
     renderChallenge(dateKey);
   }
@@ -742,7 +863,9 @@
       date: todayKey(),
       startedAt,
       expiresAt: startedAt + RUSH_LIMIT_MS,
-      lives: 3,
+      lives: MAX_LIVES,
+      maxLives: MAX_LIVES,
+      hintsUsed: 0,
       score: 0,
       solved: 0,
       misses: 0,
@@ -766,6 +889,10 @@
   }
 
   function renderRush() {
+    if (rushTimer) {
+      clearInterval(rushTimer);
+      rushTimer = null;
+    }
     const run = state.rush;
     if (run && Date.now() >= run.expiresAt) {
       finishRush("temps écoulé");
@@ -779,8 +906,8 @@
       const last = state.lastRush;
       main.innerHTML = `<section class="page-heading"><div class="eyebrow">Mode compétition</div><h1>Puzzle Rush</h1><p>Résous autant de défis que possible avant la fin du chrono. La difficulté monte au fil de ta série.</p></section>
         ${last ? `<div class="status-banner success">Dernière session : ${last.solved} bonne${last.solved > 1 ? "s" : ""} réponse${last.solved > 1 ? "s" : ""}, ${last.score} points · Elo ${last.eloChange >= 0 ? "+" : ""}${last.eloChange}.</div>` : ""}
-        <section class="panel rush-card"><div class="rush-hero"><div><div class="eyebrow">3 minutes · 3 vies</div><h2 style="margin:8px 0">Prêt·e pour le sprint ?</h2><p class="hero-subtitle">Réponds vite et juste. La difficulté module ton Elo ; aucun défi ne revient avant l'épuisement du catalogue disponible.</p></div><div class="rush-clock">03:00</div></div>
-          <div class="rush-meta"><span>❤️ ❤️ ❤️</span><span>Elo actuel : <strong>${state.profile.elo}</strong></span></div>
+        <section class="panel rush-card"><div class="rush-hero"><div><div class="eyebrow">3 minutes · ${MAX_LIVES} vies</div><h2 style="margin:8px 0">Prêt·e pour le sprint ?</h2><p class="hero-subtitle">Réponds vite et juste. La difficulté module ton Elo ; aucun défi ne revient avant l'épuisement du catalogue disponible.</p></div><div class="rush-clock">03:00</div></div>
+          <div class="rush-meta"><span class="rush-lives">${"♥ ".repeat(MAX_LIVES)}</span><span>Elo actuel : <strong>${state.profile.elo}</strong></span><span>🪙 ${state.coins} pièces</span></div>
           <button class="primary-button" data-action="start-rush">${run ? "Reprendre ma session" : "Lancer le Rush"}</button>
           <div class="rush-category-picker"><span class="hint-count" style="width:100%">Rush par catégorie</span>${THEMES.map(theme => `<button class="filter-chip" data-rush-theme="${escapeHtml(theme)}">${THEME_ICONS[theme]} ${escapeHtml(theme)}</button>`).join("")}</div>
         </section>`;
@@ -798,19 +925,31 @@
     const progress = Math.max(0, Math.min(100, remaining / RUSH_LIMIT_MS * 100));
     main.innerHTML = `<section class="page-heading"><div class="eyebrow">Puzzle Rush · niveau ${Math.min(5, 1 + Math.floor(run.solved / 2))}</div><h1>À toi de jouer !</h1><p>Les réponses justes augmentent ton Elo, les erreurs te coûtent une vie.</p></section>
       <section class="panel rush-card">
-        <div class="rush-hero"><div class="rush-meta"><span class="rush-lives" aria-label="${run.lives} vies restantes">${"♥ ".repeat(run.lives)}${"♡ ".repeat(3 - run.lives)}</span><span class="rush-score">Score ${run.score}</span><span>Elo ${state.profile.elo}</span></div><div id="rush-timer" class="rush-clock${seconds <= 20 ? " urgent" : ""}">${timeLabel}</div></div>
+        <div class="rush-hero"><div class="rush-meta"><span class="rush-lives" aria-label="${run.lives} vies restantes">${"♥ ".repeat(run.lives)}${"♡ ".repeat(MAX_LIVES - run.lives)}</span><span class="rush-score">Score ${run.score}</span><span>Elo ${state.profile.elo}</span><span>🪙 ${state.coins}</span></div><div id="rush-timer" class="rush-clock${seconds <= 20 ? " urgent" : ""}">${timeLabel}</div></div>
         ${run.category ? `<p class="hint-count">Rush ciblé · ${escapeHtml(run.category)}</p>` : ""}
         <div class="rush-track"><div class="rush-track-fill" style="width:${progress}%"></div></div>
         <div class="challenge-topline"><span class="pill">${problem.theme}</span>${stars(problem.difficulty)}</div>
         <h2 class="challenge-title">${escapeHtml(problem.title)}</h2><div class="statement">${problem.statement}</div>
         ${problem.widget ? renderWidget(problem.widget, run) : ""}
         <form id="rush-form" novalidate><label class="form-label" for="rush-answer">Ta réponse</label><div class="answer-row"><input id="rush-answer" class="answer-input" autocomplete="off" inputmode="decimal" placeholder="Nombre ou fraction"><button class="primary-button" type="submit">Valider</button></div><p id="rush-feedback" class="feedback" aria-live="polite"></p></form>
+        <section class="hint-section"><div class="hint-heading"><strong>🪙 Bonus indices</strong><span class="hint-count">${run.hintsUsed}/3 · ${HINT_COST} pièces chacun</span></div>
+          ${run.hintsUsed ? `<ol class="hint-list">${problem.hints.slice(0, run.hintsUsed).map((hint, index) => `<li class="hint-item"><span class="hint-label">Indice ${index + 1} :</span>${escapeHtml(hint)}</li>`).join("")}</ol>` : ""}
+          ${run.hintsUsed < problem.hints.length ? `<button class="text-button" data-rush-hint>Acheter l'indice ${run.hintsUsed + 1} · ${HINT_COST} pièces (solde : ${state.coins}) →</button>` : ""}
+        </section>
       </section>`;
     mathTypeset();
     const form = document.querySelector("#rush-form");
     form.addEventListener("submit", event => {
       event.preventDefault();
       submitRushAnswer(run, problem);
+    });
+    const buyHint = main.querySelector("[data-rush-hint]");
+    if (buyHint) buyHint.addEventListener("click", () => {
+      if (!spendCoins(HINT_COST)) return;
+      run.hintsUsed++;
+      saveState();
+      renderRush();
+      showToast("Indice débloqué pour 2 pièces.");
     });
     if (problem.widget) bindWidget(problem.widget, run);
     rushTimer = setInterval(() => {
@@ -861,6 +1000,7 @@
         }
         run.problemId = nextProblemId;
         run.seen.push(run.problemId);
+        run.hintsUsed = 0;
         saveState();
         renderRush();
       }
@@ -983,6 +1123,15 @@
       showToast("La réponse doit être un nombre ou une expression simple valide.");
       return;
     }
+    const normalize = value => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    const duplicate = state.community.some(problem =>
+      normalize(problem.title) === normalize(title) &&
+      normalize(problem.statement) === normalize(statement)
+    );
+    if (duplicate) {
+      showToast("Cette proposition existe déjà dans la communauté.");
+      return;
+    }
     state.community.unshift({
       id: `community-${Date.now()}`,
       title,
@@ -997,8 +1146,11 @@
       votes: { like: 0, hard: 0, clear: 0 },
       voted: {}
     });
+    const coinEarned = awardCommunityCoin();
     saveState();
-    showToast("Problème soumis : il est maintenant en attente de validation.");
+    showToast(coinEarned
+      ? "Problème soumis ! Tu gagnes 1 pièce (récompense disponible une fois tous les 7 jours)."
+      : "Problème soumis : il est en attente de validation. La récompense de contribution est limitée à une fois tous les 7 jours.");
     renderCommunity();
   }
 
@@ -1185,6 +1337,50 @@
     return count;
   }
 
+  function addCoins(amount) {
+    const added = Math.max(0, Math.min(amount, MAX_COINS - state.coins));
+    state.coins += added;
+    return added;
+  }
+
+  function spendCoins(amount) {
+    if (state.coins < amount) {
+      showToast(`Il te faut ${amount} pièces pour acheter cet indice.`);
+      return false;
+    }
+    state.coins -= amount;
+    return true;
+  }
+
+  function awardStreakCoins() {
+    const streak = currentStreak();
+    const streakStart = new Date();
+    streakStart.setDate(streakStart.getDate() - streak + 1);
+    const cycleStart = todayKey(streakStart);
+    const claimed = new Set(state.claimedStreakRewards);
+    let earned = 0;
+    for (const reward of STREAK_COIN_REWARDS) {
+      const rewardKey = `${cycleStart}:${reward.days}`;
+      if (streak >= reward.days && !claimed.has(rewardKey)) {
+        claimed.add(rewardKey);
+        earned += addCoins(reward.coins);
+      }
+    }
+    state.claimedStreakRewards = [...claimed];
+    return earned;
+  }
+
+  function awardCommunityCoin() {
+    if (state.lastCommunityCoinDate &&
+        dayNumber(todayKey()) - dayNumber(state.lastCommunityCoinDate) < COMMUNITY_COIN_COOLDOWN_DAYS) {
+      return false;
+    }
+    if (state.coins >= MAX_COINS) return false;
+    if (addCoins(1) !== 1) return false;
+    state.lastCommunityCoinDate = todayKey();
+    return true;
+  }
+
   function bestStreak() {
     const dates = resolvedRecords().filter(([, record]) => !record.training).map(([date]) => date).sort();
     let best = 0;
@@ -1235,6 +1431,10 @@
         <div class="stat-card"><div class="stat-value">${points}</div><div class="stat-label">Points gagnés</div></div>
         <div class="stat-card"><div class="stat-value">${solved.length}</div><div class="stat-label">Défis résolus</div></div>
       </div>
+      <section class="panel wallet-panel"><div class="wallet-heading"><div><div class="eyebrow">Bonus limités</div><h2>Portefeuille de pièces</h2></div><div class="wallet-balance">🪙 ${state.coins}<small> / ${MAX_COINS}</small></div></div>
+        <p>Les indices coûtent ${HINT_COST} pièces chacun, dans le défi du jour, les archives et Rush. Une mauvaise réponse consomme une vie ; une réponse au format invalide n'en consomme pas.</p>
+        <ul class="wallet-rules"><li>Défi quotidien : +1 pièce aux jours 3, 7 et 14, puis +3 au jour 30.</li><li>30 jours consécutifs rapportent jusqu'à 6 pièces cumulées : 3 indices.</li><li>Proposer un problème rapporte 1 pièce, au plus une fois tous les 7 jours.</li><li>Le portefeuille est plafonné à ${MAX_COINS} pièces.</li></ul>
+      </section>
       <div class="profile-columns">
         <section class="panel"><h2>Progression par thème</h2>${themes}</section>
         <section class="panel"><h2>Tes habitudes</h2>

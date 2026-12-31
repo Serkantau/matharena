@@ -178,6 +178,14 @@ h2 { letter-spacing: -.35px; }
 .stats-grid .stat-card { box-shadow: none; }
 .profile-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
 .profile-columns .panel { box-shadow: none; }
+.wallet-panel { margin-bottom: 18px; box-shadow: none; }
+.wallet-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.wallet-heading h2 { margin: 5px 0 0; font-size: 17px; }
+.wallet-balance { color: var(--amber); font: 800 24px "Manrope", sans-serif; white-space: nowrap; }
+.wallet-balance small { color: var(--muted); font: 600 12px "DM Sans", sans-serif; }
+.wallet-panel > p { margin: 13px 0 8px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.wallet-rules { display: grid; gap: 7px; margin: 0; padding-left: 18px; color: #c9c4ba; font-size: 11px; line-height: 1.6; }
+.wallet-rules li::marker { color: var(--accent); }
 .theme-progress { margin: 15px 0; }
 .progress-label { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 7px; font-size: 12px; }
 .progress-label span:last-child { color: var(--muted); }
