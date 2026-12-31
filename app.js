@@ -15,7 +15,6 @@
   };
   const RUSH_LIMIT_MS = 3 * 60 * 1000;
   const MAX_LIVES = 5;
-  const MAX_COINS = 12;
   const HINT_COST = 2;
   const STREAK_COIN_REWARDS = [
     { days: 3, coins: 1 },
@@ -147,7 +146,7 @@
         loaded.rush.hintsUsed = Number.isFinite(loaded.rush.hintsUsed) ? Math.max(0, Math.min(3, loaded.rush.hintsUsed)) : 0;
       }
       const savedCoins = Number(loaded.coins);
-      loaded.coins = Number.isFinite(savedCoins) ? Math.max(0, Math.min(MAX_COINS, Math.floor(savedCoins))) : 0;
+      loaded.coins = Number.isFinite(savedCoins) ? Math.max(0, Math.floor(savedCoins)) : 0;
       loaded.claimedStreakRewards = Array.isArray(loaded.claimedStreakRewards) ? loaded.claimedStreakRewards : [];
       loaded.lastCommunityCoinDate = typeof loaded.lastCommunityCoinDate === "string" ? loaded.lastCommunityCoinDate : null;
       loaded.community = Array.isArray(loaded.community) ? loaded.community : [];
@@ -164,6 +163,8 @@
 
   function saveState() {
     // Toutes les données du MVP sont regroupées dans un seul objet pour simplifier la migration.
+    const headerCoins = document.querySelector("#header-coins");
+    if (headerCoins) headerCoins.textContent = String(state.coins);
     try {
       const { plan, userId, ...profile } = state.profile;
       const { users, ...persistedState } = state;
@@ -282,6 +283,7 @@
     document.querySelector("#header-role-badge").hidden = !isAdmin();
     document.querySelector("#header-role-badge").textContent = isAdmin() ? "ADMIN" : "";
     document.querySelector("#header-streak").textContent = currentStreak();
+    document.querySelector("#header-coins").textContent = state.coins;
     document.querySelector("#header-elo").textContent = state.profile.elo;
     document.querySelector("#topbar-date").textContent = currentPage === "today"
       ? formatDate(selectedDate)
@@ -1338,7 +1340,7 @@
   }
 
   function addCoins(amount) {
-    const added = Math.max(0, Math.min(amount, MAX_COINS - state.coins));
+    const added = Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0;
     state.coins += added;
     return added;
   }
@@ -1375,7 +1377,6 @@
         dayNumber(todayKey()) - dayNumber(state.lastCommunityCoinDate) < COMMUNITY_COIN_COOLDOWN_DAYS) {
       return false;
     }
-    if (state.coins >= MAX_COINS) return false;
     if (addCoins(1) !== 1) return false;
     state.lastCommunityCoinDate = todayKey();
     return true;
@@ -1431,9 +1432,9 @@
         <div class="stat-card"><div class="stat-value">${points}</div><div class="stat-label">Points gagnés</div></div>
         <div class="stat-card"><div class="stat-value">${solved.length}</div><div class="stat-label">Défis résolus</div></div>
       </div>
-      <section class="panel wallet-panel"><div class="wallet-heading"><div><div class="eyebrow">Bonus limités</div><h2>Portefeuille de pièces</h2></div><div class="wallet-balance">🪙 ${state.coins}<small> / ${MAX_COINS}</small></div></div>
-        <p>Les indices coûtent ${HINT_COST} pièces chacun, dans le défi du jour, les archives et Rush. Une mauvaise réponse consomme une vie ; une réponse au format invalide n'en consomme pas.</p>
-        <ul class="wallet-rules"><li>Défi quotidien : +1 pièce aux jours 3, 7 et 14, puis +3 au jour 30.</li><li>30 jours consécutifs rapportent jusqu'à 6 pièces cumulées : 3 indices.</li><li>Proposer un problème rapporte 1 pièce, au plus une fois tous les 7 jours.</li><li>Le portefeuille est plafonné à ${MAX_COINS} pièces.</li></ul>
+      <section class="panel wallet-panel"><div class="wallet-heading"><div><div class="eyebrow">Récompenses</div><h2>Portefeuille de pièces</h2></div><div class="wallet-balance">🪙 ${state.coins}<small> pièces</small></div></div>
+        <p>Les indices coûtent ${HINT_COST} pièces chacun, dans le défi du jour, les archives et Rush. Le solde n'a pas de plafond. Une mauvaise réponse consomme une vie ; une réponse au format invalide n'en consomme pas.</p>
+        <ul class="wallet-rules"><li>Défi quotidien : +1 pièce aux jours 3, 7 et 14, puis +3 au jour 30.</li><li>30 jours consécutifs donnent 6 pièces cumulées sur les jalons, soit 3 indices.</li><li>Proposer un problème rapporte 1 pièce, au plus une fois tous les 7 jours.</li></ul>
       </section>
       <div class="profile-columns">
         <section class="panel"><h2>Progression par thème</h2>${themes}</section>

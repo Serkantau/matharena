@@ -59,6 +59,8 @@ button { color: inherit; }
 .top-actions { display: flex; align-items: center; gap: 10px; }
 .top-stat { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 11px; }
 .top-stat strong { color: var(--ink); font-size: 12px; }
+.coin-chip { color: var(--amber); }
+.coin-chip strong { color: var(--amber); }
 .elo-chip { color: var(--amber); }
 .elo-chip strong { color: var(--amber); }
 .account-role-badge { border-radius: 6px; padding: 5px 8px; color: #302812; background: var(--amber); font-size: 9px; font-weight: 900; letter-spacing: .6px; }
