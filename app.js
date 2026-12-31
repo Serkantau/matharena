@@ -246,6 +246,75 @@
     })[char]);
   }
 
+  const SIMPLE_MATH_ATOM = String.raw`(?:\([^()]*\)|[A-Za-z](?:_[A-Za-z0-9]+)?(?:\^\s*(?:\([^()]*\)|[A-Za-z]|[0-9]+))?|[0-9]+(?:[.,][0-9]+)?(?:\^\s*(?:\([^()]*\)|[A-Za-z]|[0-9]+))?)`;
+
+  function replaceParenthesizedMathCalls(text, pattern, render) {
+    let result = "";
+    let lastIndex = 0;
+    let match;
+    pattern.lastIndex = 0;
+    while ((match = pattern.exec(text))) {
+      let depth = 1;
+      let closingIndex = pattern.lastIndex;
+      while (closingIndex < text.length && depth > 0) {
+        if (text[closingIndex] === "(") depth++;
+        if (text[closingIndex] === ")") depth--;
+        closingIndex++;
+      }
+      if (depth !== 0) continue;
+      result += text.slice(lastIndex, match.index)
+        + render(match, text.slice(pattern.lastIndex, closingIndex - 1));
+      lastIndex = closingIndex;
+      pattern.lastIndex = closingIndex;
+    }
+    return result + text.slice(lastIndex);
+  }
+
+  // Convertit les écritures mathématiques simples en LaTeX sans toucher au texte libre.
+  function formatMathExpression(expression) {
+    let result = replaceParenthesizedMathCalls(String(expression), /\bsqrt\s*\(/gi, (_, radicand) =>
+      `\\sqrt{${formatMathExpression(radicand)}}`
+    );
+    result = result.replace(
+      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*/\s*(${SIMPLE_MATH_ATOM})(?![\w])`, "g"),
+      (_, prefix, numerator, denominator) =>
+        `${prefix}\\frac{${formatMathExpression(numerator)}}{${formatMathExpression(denominator)}}`
+    );
+    result = result.replace(
+      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*\^\s*(\([^()]*\)|[A-Za-z]|[0-9]+)(?![\w])`, "g"),
+      (_, prefix, base, exponent) => `${prefix}{${base.trim()}}^{${exponent.trim()}}`
+    );
+    return result;
+  }
+
+  function formatMathText(text) {
+    let result = replaceParenthesizedMathCalls(
+      text,
+      /\blim\s+([A-Za-z])\s*>\s*([A-Za-z0-9]+)\s*\(/gi,
+      (match, term) => `$\\lim_{${match[1]}\\to ${match[2]}}\\left(${formatMathExpression(term)}\\right)$`
+    );
+    result = replaceParenthesizedMathCalls(result, /\bsqrt\s*\(/gi, (_, radicand) =>
+      `$\\sqrt{${formatMathExpression(radicand)}}$`
+    );
+    result = result.replace(
+      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*/\s*(${SIMPLE_MATH_ATOM})(?![\w])`, "g"),
+      (_, prefix, numerator, denominator) =>
+        `${prefix}$\\frac{${formatMathExpression(numerator)}}{${formatMathExpression(denominator)}}$`
+    );
+    result = result.replace(
+      new RegExp(String.raw`(^|[^\w])(${SIMPLE_MATH_ATOM})\s*\^\s*(\([^()]*\)|[A-Za-z]|[0-9]+)(?![\w])`, "g"),
+      (_, prefix, base, exponent) => `${prefix}$${base.trim()}^{${exponent.trim()}}$`
+    );
+    return result;
+  }
+
+  function formatMathShorthand(value) {
+    const protectedMath = /(\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\])/g;
+    return String(value).split(protectedMath).map((part, index) =>
+      index % 2 === 0 ? formatMathText(part) : part
+    ).join("");
+  }
+
   function mathTypeset() {
     if (typeof renderMathInElement === "function") {
       renderMathInElement(main, {
@@ -1067,6 +1136,163 @@
     }));
   }
 
+  function mathKeyboardMarkup(target) {
+    const symbols = ["+", "−", "×", "÷", "=", "≠", "≤", "≥", "π", "∞", "°", "∠", "√", "∑", "(", ")"];
+    const structures = [
+      ["fraction", "a⁄b", "Fraction"],
+      ["power", "xⁿ", "Exposant"],
+      ["root", "√", "Racine"],
+      ["integral", "∫", "Intégrale"],
+      ["derivative", "d/dx", "Dérivée"]
+    ];
+    return `<details class="math-keyboard">
+      <summary>⌨ Clavier mathématique <span>Pas besoin d'écrire en LaTeX</span></summary>
+      <div class="math-keyboard-content">
+        <p class="math-keyboard-help">Écris les phrases normalement. Tu peux aussi saisir a/b, a^b, sqrt(x) ou lim x>0 (f(x)) : l'aperçu les transforme automatiquement. Clique sur un symbole ou choisis un assistant pour construire une formule.</p>
+        <div class="math-keyboard-row"><strong>Symboles</strong><div class="math-keyboard-keys">${symbols.map(symbol => `<button type="button" class="math-key-button" data-math-symbol="${symbol}" data-math-target="${target}" aria-label="Insérer ${symbol}">${symbol}</button>`).join("")}</div></div>
+        <div class="math-keyboard-row"><strong>Formules guidées</strong><div class="math-keyboard-keys">${structures.map(([type, icon, label]) => `<button type="button" class="math-key-button math-builder-button" data-math-builder="${type}" data-math-target="${target}" aria-expanded="false">${icon}<small>${label}</small></button>`).join("")}</div></div>
+        <section class="math-builder-panel" id="math-builder-${target}" hidden></section>
+      </div>
+    </details>`;
+  }
+
+  function mathBuilderFields(type) {
+    const fields = {
+      fraction: [
+        { name: "numerator", label: "Numérateur (en haut)", placeholder: "Ex. x + 1" },
+        { name: "denominator", label: "Dénominateur (en bas)", placeholder: "Ex. 2" }
+      ],
+      power: [
+        { name: "base", label: "Nombre ou expression", placeholder: "Ex. x + 1" },
+        { name: "exponent", label: "Exposant", placeholder: "Ex. 2" }
+      ],
+      root: [
+        { name: "radicand", label: "Expression sous la racine", placeholder: "Ex. x + 1" }
+      ],
+      integral: [
+        { name: "lower", label: "Borne du bas (facultative)", placeholder: "Ex. 0" },
+        { name: "upper", label: "Borne du haut (facultative)", placeholder: "Ex. 1" },
+        { name: "integrand", label: "Expression à intégrer", placeholder: "Ex. x^2" },
+        { name: "variable", label: "Variable", placeholder: "x", value: "x" }
+      ],
+      derivative: [
+        { name: "expression", label: "Fonction à dériver", placeholder: "Ex. x^2 + 3x" },
+        { name: "variable", label: "Variable", placeholder: "x", value: "x" },
+        { name: "order", label: "Ordre de dérivation", type: "select", options: [["1", "1re"], ["2", "2e"], ["3", "3e"]] }
+      ]
+    };
+    return fields[type] || [];
+  }
+
+  function mathBuilderExpression(type, values) {
+    const value = name => String(values[name] || "").trim();
+    switch (type) {
+      case "fraction":
+        return value("numerator") && value("denominator")
+          ? `\\frac{${value("numerator")}}{${value("denominator")}}`
+          : "";
+      case "power":
+        return value("base") && value("exponent")
+          ? `{${value("base")}}^{${value("exponent")}}`
+          : "";
+      case "root":
+        return value("radicand") ? `\\sqrt{${value("radicand")}}` : "";
+      case "integral": {
+        const integrand = value("integrand");
+        if (!integrand) return "";
+        const lower = value("lower");
+        const upper = value("upper");
+        const variable = value("variable") || "x";
+        return `\\int${lower ? `_{${lower}}` : ""}${upper ? `^{${upper}}` : ""} ${integrand}\\,d${variable}`;
+      }
+      case "derivative": {
+        const expression = value("expression");
+        if (!expression) return "";
+        const variable = value("variable") || "x";
+        const order = Math.max(1, Math.min(3, Number(value("order")) || 1));
+        const numerator = order === 1 ? "d" : `d^{${order}}`;
+        const denominator = order === 1 ? `d${variable}` : `d${variable}^{${order}}`;
+        return `\\frac{${numerator}}{${denominator}}\\left(${expression}\\right)`;
+      }
+      default:
+        return "";
+    }
+  }
+
+  function mathBuilderMarkup(type, target) {
+    const titles = {
+      fraction: "Construire une fraction",
+      power: "Construire une puissance",
+      root: "Construire une racine carrée",
+      integral: "Construire une intégrale",
+      derivative: "Construire une dérivée"
+    };
+    const fields = mathBuilderFields(type);
+    return `<div class="math-builder-heading"><div><strong>${titles[type]}</strong><p>Remplis les cases : la formule se met à jour toute seule.</p></div><button type="button" class="icon-button math-builder-close" data-builder-close aria-label="Fermer l'assistant">×</button></div>
+      <div class="math-builder-grid">${fields.map(field => {
+        const id = `math-${target}-${type}-${field.name}`;
+        const control = field.type === "select"
+          ? `<select class="field-select" id="${id}" data-builder-field="${field.name}">${field.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select>`
+          : `<input class="field-input" id="${id}" data-builder-field="${field.name}" type="text" placeholder="${field.placeholder}" value="${field.value || ""}">`;
+        return `<div class="field-group"><label for="${id}">${field.label}</label>${control}</div>`;
+      }).join("")}</div>
+      <div class="math-builder-preview"><span>Aperçu</span><div class="math-builder-formula">Complète les champs pour voir la formule.</div></div>
+      <button type="button" class="primary-button math-builder-insert" data-builder-insert disabled>Insérer la formule dans le texte</button>`;
+  }
+
+  function insertMathAtCursor(textarea, text) {
+    if (!textarea) return;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    textarea.setRangeText(text, start, end, "end");
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    textarea.focus();
+  }
+
+  function toggleMathBuilder(target, type, button) {
+    const panel = document.querySelector(`#math-builder-${target}`);
+    if (!panel) return;
+    if (!panel.hidden && panel.dataset.builder === type) {
+      panel.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+      return;
+    }
+    panel.innerHTML = mathBuilderMarkup(type, target);
+    panel.dataset.builder = type;
+    panel.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    const formulaPreview = panel.querySelector(".math-builder-formula");
+    const insertButton = panel.querySelector("[data-builder-insert]");
+    const updateBuilder = () => {
+      const values = {};
+      panel.querySelectorAll("[data-builder-field]").forEach(field => {
+        values[field.dataset.builderField] = field.value;
+      });
+      const expression = mathBuilderExpression(type, values);
+      formulaPreview.textContent = expression ? `$${expression}$` : "Complète les champs pour voir la formule.";
+      insertButton.disabled = !expression;
+      mathTypeset();
+    };
+    panel.querySelectorAll("[data-builder-field]").forEach(field => field.addEventListener("input", updateBuilder));
+    panel.querySelector("[data-builder-close]").addEventListener("click", () => {
+      panel.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+    });
+    insertButton.addEventListener("click", () => {
+      const values = {};
+      panel.querySelectorAll("[data-builder-field]").forEach(field => {
+        values[field.dataset.builderField] = field.value;
+      });
+      const expression = mathBuilderExpression(type, values);
+      if (!expression) return;
+      const textarea = document.querySelector(`#community-${target}`);
+      insertMathAtCursor(textarea, `$${expression}$`);
+      panel.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+    });
+    updateBuilder();
+  }
+
   function renderCommunity() {
     const statusOrder = { validated: 0, pending: 1, rejected: 2 };
     const community = state.community.slice().sort((a, b) =>
@@ -1079,10 +1305,10 @@
           <div class="field-group"><label for="community-theme">Thème</label><select class="field-select" id="community-theme">${THEMES.map(theme => `<option>${theme}</option>`).join("")}</select></div>
           <div class="field-group"><label for="community-difficulty">Difficulté estimée</label><select class="field-select" id="community-difficulty">${[1, 2, 3, 4, 5].map(level => `<option value="${level}">${level} étoile${level > 1 ? "s" : ""}</option>`).join("")}</select></div>
           <div class="field-group"><label for="community-answer">Réponse attendue</label><input class="field-input" id="community-answer" required placeholder="Ex. 42 ou 3/4"></div>
-          <div class="field-group full"><label for="community-statement">Énoncé (LaTeX entre $...$)</label><textarea class="field-textarea" id="community-statement" required placeholder="Écris ton énoncé et entoure les formules de $...$."></textarea></div>
+          <div class="field-group full"><label for="community-statement">Énoncé</label>${mathKeyboardMarkup("statement")}<textarea class="field-textarea" id="community-statement" required placeholder="Écris ton problème en français, comme dans un message."></textarea></div>
           <div class="field-group full"><label>Aperçu de l'énoncé</label><div id="community-preview" class="preview-box">Ton aperçu mathématique apparaîtra ici…</div></div>
-          <div class="field-group full"><label for="community-hints">Trois indices (un par ligne)</label><textarea class="field-textarea" id="community-hints" required placeholder="Indice 1&#10;Indice 2&#10;Indice 3"></textarea></div>
-          <div class="field-group full"><label for="community-solution">Correction détaillée</label><textarea class="field-textarea" id="community-solution" required placeholder="Explique la résolution étape par étape."></textarea></div>
+          <div class="field-group full"><label for="community-hints">Trois indices (un par ligne)</label>${mathKeyboardMarkup("hints")}<textarea class="field-textarea" id="community-hints" required placeholder="Indice 1&#10;Indice 2&#10;Indice 3"></textarea></div>
+          <div class="field-group full"><label for="community-solution">Correction détaillée</label>${mathKeyboardMarkup("solution")}<textarea class="field-textarea" id="community-solution" required placeholder="Explique la résolution étape par étape, en français."></textarea></div>
           <div class="field-group full"><button class="primary-button" type="submit">Soumettre à la communauté</button><span class="hint-count">Les nouvelles propositions apparaissent « En attente ».</span></div>
         </form>
       </section>
@@ -1090,9 +1316,18 @@
     const statementInput = document.querySelector("#community-statement");
     const preview = document.querySelector("#community-preview");
     statementInput.addEventListener("input", () => {
-      preview.innerHTML = escapeHtml(statementInput.value) || "Ton aperçu mathématique apparaîtra ici…";
+      preview.textContent = statementInput.value
+        ? formatMathShorthand(statementInput.value)
+        : "Ton aperçu mathématique apparaîtra ici…";
       mathTypeset();
     });
+    main.querySelectorAll("[data-math-symbol]").forEach(button => button.addEventListener("click", () => {
+      const input = document.querySelector(`#community-${button.dataset.mathTarget}`);
+      insertMathAtCursor(input, button.dataset.mathSymbol);
+    }));
+    main.querySelectorAll("[data-math-builder]").forEach(button => button.addEventListener("click", () => {
+      toggleMathBuilder(button.dataset.mathTarget, button.dataset.mathBuilder, button);
+    }));
     document.querySelector("#community-form").addEventListener("submit", event => {
       event.preventDefault();
       submitCommunityProblem();
@@ -1106,7 +1341,7 @@
     const votes = problem.votes || { like: 0, hard: 0, clear: 0 };
     const voted = problem.voted || {};
     return `<article class="community-card"><div class="challenge-topline"><div><h3>${escapeHtml(problem.title)}</h3><span class="pill">${escapeHtml(problem.theme)} · ${problem.difficulty} ★</span></div><span class="archive-status ${problem.status === "validated" ? "solved" : problem.status === "rejected" ? "failed" : ""}">${status}</span></div>
-      <p>${escapeHtml(problem.statement)}</p>
+      <p>${escapeHtml(formatMathShorthand(problem.statement))}</p>
       <div class="vote-row"><button class="vote-button ${voted.like ? "voted" : ""}" data-vote="like" data-problem="${escapeHtml(problem.id)}">👍 Bien aimé · ${votes.like || 0}</button><button class="vote-button ${voted.hard ? "voted" : ""}" data-vote="hard" data-problem="${escapeHtml(problem.id)}">🥵 Difficile · ${votes.hard || 0}</button><button class="vote-button ${voted.clear ? "voted" : ""}" data-vote="clear" data-problem="${escapeHtml(problem.id)}">✍️ Bien posé · ${votes.clear || 0}</button></div></article>`;
   }
 
@@ -1126,9 +1361,10 @@
       return;
     }
     const normalize = value => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    const formattedStatement = formatMathShorthand(statement);
     const duplicate = state.community.some(problem =>
       normalize(problem.title) === normalize(title) &&
-      normalize(problem.statement) === normalize(statement)
+      normalize(formatMathShorthand(problem.statement)) === normalize(formattedStatement)
     );
     if (duplicate) {
       showToast("Cette proposition existe déjà dans la communauté.");
@@ -1139,10 +1375,10 @@
       title,
       theme: document.querySelector("#community-theme").value,
       difficulty: Number(document.querySelector("#community-difficulty").value),
-      statement,
+      statement: formattedStatement,
       answer,
-      hints,
-      solution,
+      hints: hints.map(formatMathShorthand),
+      solution: formatMathShorthand(solution),
       status: "pending",
       author: "Toi",
       votes: { like: 0, hard: 0, clear: 0 },
